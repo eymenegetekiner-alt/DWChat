@@ -9,6 +9,11 @@ import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.webkit.JavascriptInterface;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -53,7 +58,7 @@ public class MainActivity extends Activity {
                 return !"appassets.androidplatform.net".equals(u.getHost());
             }
         });
-        web.addJavascriptInterface(new Kopru(this), "Android");
+        web.addJavascriptInterface(new Kopru(this, web), "Android");
         web.setBackgroundColor(0xFF1E1F26);
         setContentView(web);
 
@@ -91,10 +96,47 @@ public class MainActivity extends Activity {
 
     /** Sayfanın çağırabildiği Android özellikleri (titreşim). */
     static class Kopru {
-        private final Context baglam;
+        private final Activity baglam;
+        private final WebView web;
 
-        Kopru(Context baglam) {
+        Kopru(Activity baglam, WebView web) {
             this.baglam = baglam;
+            this.web = web;
+        }
+
+        /**
+         * Mesajı ntfy.sh'ye Android'in kendisi gönderir (sayfa içinden gönderim
+         * tarayıcı güvenliği yüzünden engelleniyor). Sonuç window.gonderSonuc(id, kod) ile döner.
+         */
+        @JavascriptInterface
+        public void gonder(final String govde, final String id) {
+            new Thread(() -> {
+                int kod = postEt("https://ntfy.sh/", govde);
+                if (kod <= 0) kod = postEt("http://ntfy.sh/", govde);   // https engelliyse
+                final String js = "window.gonderSonuc && window.gonderSonuc(" + JSONObject.quote(id) + "," + kod + ")";
+                baglam.runOnUiThread(() -> web.evaluateJavascript(js, null));
+            }).start();
+        }
+
+        private static int postEt(String adres, String govde) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(adres).openConnection();
+                c.setRequestMethod("POST");
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(20000);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                c.setRequestProperty("User-Agent", "DWChat-Android/1.0");
+                try (OutputStream o = c.getOutputStream()) {
+                    o.write(govde.getBytes(StandardCharsets.UTF_8));
+                }
+                return c.getResponseCode();
+            } catch (Exception e) {
+                return 0;
+            } finally {
+                if (c != null) c.disconnect();
+            }
         }
 
         @JavascriptInterface

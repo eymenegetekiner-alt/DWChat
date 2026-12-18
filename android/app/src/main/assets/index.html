@@ -267,11 +267,29 @@ function gecmisKaydet(){
 }
 
 // ---------------------------------------------------------------- internet
+const bekleyenler = {}; let istekNo = 0;
+window.gonderSonuc = (id, kod) => { const f = bekleyenler[id]; delete bekleyenler[id]; if (f) f(kod); };
+function androidGonder(govde){
+  return new Promise(res => {
+    const id = "i" + (++istekNo);
+    bekleyenler[id] = res;
+    setTimeout(() => window.gonderSonuc(id, 0), 45000);   // cevap gelmezse
+    Android.gonder(govde, id);
+  });
+}
+
 async function yayinla(t, mesaj, baslik, etiketler){
   const veri = {topic: t, message: mesaj};
   if (baslik) veri.title = baslik;
   if (etiketler) veri.tags = etiketler;
   const g = gen;
+  if (window.Android && Android.gonder) {             // Android uygulamasında: telefonun kendisi gönderir
+    const kod = await androidGonder(JSON.stringify(veri));
+    if (kod === 429) hata("Mesaj sınırı doldu! ntfy.sh her internet bağlantısına günde 250 mesaj ve 5 dakikada 60 istek veriyor. Biraz bekle (günlük sınır 24 saatte sıfırlanır).", g);
+    else if (kod === 0) hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g);
+    else if (kod >= 300) hata(`Mesaj gönderilemedi (hata ${kod}).`, g);
+    return kod > 0 && kod < 300;
+  }
   for (let deneme = 0; deneme < 2; deneme++) {
     try {
       const r = await fetch(SERVIS + "/", {method: "POST", body: JSON.stringify(veri)});
