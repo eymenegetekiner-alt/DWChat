@@ -1,0 +1,44 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.dwchat.app"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.dwchat.app"
+        minSdk 24
+        targetSdk 34
+        // Her GitHub derlemesinde sürüm numarası artar
+        versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())
+        versionName "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+    }
+
+    // Sabit imza: yeni sürümler eskisinin üstüne kurulabilsin diye
+    // (hobi projesi için; şifre herkese açık)
+    signingConfigs {
+        dwchat {
+            storeFile file("dwchat.keystore")
+            storePassword "dwchat123"
+            keyAlias "dwchat"
+            keyPassword "dwchat123"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.dwchat
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.11.0"
+}

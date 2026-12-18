@@ -1,0 +1,819 @@
+"""
+DWChat - internet üzerinden mesajlaşma
+Tek dosya, ek kurulum gerektirmez (sadece Python).
+
+Nasıl çalışır:
+  - Bir oda adı yazarsın (ne yazarsan: "eymen", "192.168.1.5", "sinif-9a"...).
+  - O adla internette bir oda açılır. Dünyanın her yerinden aynı adı yazan
+    herkes aynı odaya girer.
+  - Oda kimseye bağlı değildir: sen kapatsan da, bilgisayarın kapalı olsa da
+    oda açık kalır, başkaları yazışmaya devam edebilir.
+  - Mesajlar ücretsiz ntfy.sh servisi üzerinden iletilir. Sunucu son ~12 saati
+    saklar; DWChat ayrıca gördüğün mesajları bilgisayarına kaydeder.
+
+DİKKAT: Oda adını bilen herkes odayı okuyabilir. Kolay tahmin edilmeyen
+bir ad seç ve şifre gibi özel bilgiler yazma.
+"""
+
+import tkinter as tk
+from tkinter import messagebox
+import threading
+import queue
+import json
+import os
+import re
+import time
+import datetime
+import urllib.request
+import urllib.error
+import ssl
+from tkinter import simpledialog
+
+SERVIS = "https://ntfy.sh"
+KLASOR = os.path.dirname(os.path.abspath(__file__))
+KAYIT_KLASORU = os.path.join(KLASOR, "DWChat_gecmis")
+SISTEM_ETIKETI = "dwchat_sistem"
+SAHIP_ETIKETI = "dwchat_sahip"
+MOD_ETIKETI = "dwchat_mod"
+
+
+# Windows'taki Python bazen sitenin güvenlik sertifikasını tanımaz.
+# Önce certifi (varsa) ile https denenir, olmazsa düz http'ye geçilir.
+try:
+    import certifi
+    SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    SSL_CTX = ssl.create_default_context()
+
+_baglanti = {"adres": SERVIS}
+
+
+def internet_ac(yol, veri=None, timeout=15):
+    """ntfy.sh'ye istek gönderir; https olmazsa http ile tekrar dener."""
+    for deneme in range(2):
+        adres = _baglanti["adres"] + yol
+        istek = urllib.request.Request(adres, data=veri, method="POST" if veri else "GET",
+                                       headers={"User-Agent": "DWChat/1.0",
+                                                "Content-Type": "application/json"})
+        try:
+            if adres.startswith("https"):
+                return urllib.request.urlopen(istek, timeout=timeout, context=SSL_CTX)
+            return urllib.request.urlopen(istek, timeout=timeout)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, ssl.SSLError, OSError):
+            if deneme == 0 and _baglanti["adres"].startswith("https"):
+                _baglanti["adres"] = "http://ntfy.sh"
+                continue
+            raise
+
+
+def oda_kodu(ad):
+    """Yazılan oda adını internette geçerli bir koda çevirir."""
+    kod = re.sub(r"[^A-Za-z0-9_-]+", "-", ad.strip().lower()).strip("-")
+    return ("dwchat-" + kod)[:64] if kod else None
+
+# ------------------------------------------------------------- Arayüz ---
+
+BG = "#1e1f26"
+PANEL = "#2a2c36"
+FG = "#e8e8ee"
+MUTED = "#8a8d9a"
+ACCENT = "#5b8cff"
+FONT = ("Segoe UI", 11)
+AYAR_DOSYASI = os.path.join(KAYIT_KLASORU, "ayarlar.json")
+
+EMOJILER = {
+    "Yüzler": "😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😋😛😜🤪😎🤩🥳😏😒😞😔😟😕🙁😣😖😫😩🥺😢😭😤😠😡🤯😳🥵🥶😱😨😰😓🤗🤔🤭🤫🤥😶😐😑😬🙄😯😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕🤑🤠😈👿👻💀👽🤖💩",
+    "Eller": "👍👎👌✌️🤞🤟🤘🤙👈👉👆👇☝️✋🤚🖐️🖖👋🤝👏🙌👐🤲🙏✍️💪🦾",
+    "Kalpler": "❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝💯💢💥💫💦💨🔥⭐🌟✨⚡",
+    "Diğer": "🎉🎊🎁🎂🏆🥇⚽🏀🎮🕹️🎧🎵🎶📱💻🖥️⌨️🖱️🚗🚀✈️🏠🍕🍔🍟🌭🍿🍩🍪🍫🍦☕🥤🐶🐱🐭🐰🦊🐻🐼🐸🐵🦁🐯🌈☀️🌙⛄✅❌❓❗👀🤡",
+}
+
+
+def emoji_listesi(metin):
+    """Emojileri (️ ile bitenleri bozmadan) tek tek ayırır."""
+    liste, i = [], 0
+    while i < len(metin):
+        e = metin[i]
+        if i + 1 < len(metin) and metin[i + 1] == "\ufe0f":
+            e += "\ufe0f"
+            i += 1
+        liste.append(e)
+        i += 1
+    return liste
+
+
+def ayarlari_oku():
+    try:
+        with open(AYAR_DOSYASI, encoding="utf-8") as f:
+            a = json.load(f)
+    except (OSError, ValueError):
+        a = {}
+    a.setdefault("ad", "")
+    a.setdefault("odalar", [])
+    a.setdefault("temizlendi", {})
+    a.setdefault("sahipler", {})          # oda -> [sahip adı, sahip kimliği]
+    a.setdefault("banlar", {})            # oda -> [banlı adlar]
+    a.setdefault("yoneticiler", {})       # oda -> [[ad, kimlik], ...]
+    if not a.get("cid"):
+        import secrets
+        a["cid"] = secrets.token_hex(6)   # bu bilgisayarın DWChat kimliği
+    return a
+
+
+def ayarlari_yaz(a):
+    try:
+        os.makedirs(KAYIT_KLASORU, exist_ok=True)
+        with open(AYAR_DOSYASI, "w", encoding="utf-8") as f:
+            json.dump(a, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+class DWChat:
+    def __init__(self, root):
+        self.root = root
+        root.title("DWChat")
+        root.geometry("900x560+100+90")   # biraz aşağıda açılsın, başlık görev çubuğunun altında kalmasın
+        root.minsize(640, 380)
+        root.configure(bg=BG)
+
+        self.ayar = ayarlari_oku()
+        self.name = None
+        self.oda_adi = None
+        self.topic = None
+        self.gen = 0                      # oda her değiştiğinde artar
+        self.q = queue.Queue()
+        self.calisiyor = True
+        self.emoji_pencere = None
+
+        self.build_login()
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.after(100, self.poll)
+
+    # ---------- Giriş ekranı ----------
+    def build_login(self):
+        self.login = tk.Frame(self.root, bg=BG)
+        self.login.place(relx=0.5, rely=0.5, anchor="center")
+
+        tk.Label(self.login, text="DWChat", font=("Segoe UI", 28, "bold"),
+                 bg=BG, fg=ACCENT).pack(pady=(0, 20))
+
+        tk.Label(self.login, text="Adın", bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
+        self.name_entry = self.giris_kutusu(self.login)
+        self.name_entry.insert(0, self.ayar["ad"])
+        self.name_entry.pack(ipady=6, pady=(0, 12))
+
+        tk.Label(self.login, text="Sunucu (oda) adı — aynı adı yazan herkes aynı odaya girer",
+                 bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
+        self.oda_entry = self.giris_kutusu(self.login)
+        if self.ayar["odalar"]:
+            self.oda_entry.insert(0, self.ayar.get("son_oda") or self.ayar["odalar"][0])
+        self.oda_entry.pack(ipady=6, pady=(0, 18))
+
+        self.btn(self.login, "Odaya Gir", self.gir).pack(fill="x")
+        self.btn(self.login, "+ Yeni Oda Oluştur", lambda: self.gir(olustur=True),
+                 renk="#3a7d4f").pack(fill="x", pady=(8, 0))
+        tk.Label(self.login, text="Oda oluştururken yukarıdaki kutuya odanın adını yaz",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(pady=(4, 0))
+        self.root.bind("<Return>", lambda e: self.gir())
+        (self.oda_entry if self.ayar["ad"] else self.name_entry).focus()
+
+    def giris_kutusu(self, parent):
+        return tk.Entry(parent, font=FONT, width=34, bg=PANEL, fg=FG,
+                        insertbackground=FG, relief="flat")
+
+    def btn(self, parent, text, cmd, renk=ACCENT):
+        return tk.Button(parent, text=text, command=cmd, font=FONT, bg=renk, fg="white",
+                         activebackground="#4a78e0", activeforeground="white",
+                         relief="flat", cursor="hand2", padx=10, pady=6)
+
+    def gir(self, olustur=False):
+        name = self.name_entry.get().strip()[:20]
+        oda = self.oda_entry.get().strip()
+        if not name:
+            messagebox.showwarning("DWChat", "Önce bir ad yaz.")
+            return
+        if not oda_kodu(oda):
+            messagebox.showwarning("DWChat", "Bir oda adı yaz (harf veya rakam içermeli)."
+                                   if not olustur else "Yeni odanın adını oda kutusuna yaz.")
+            return
+        self.name = name
+        self.ayar["ad"] = name
+        self.root.unbind("<Return>")
+        self.login.destroy()
+        self.build_chat()
+        if olustur:
+            self.oda_olustur(oda)
+        else:
+            self.oda_degistir(oda)
+
+    # ---------- Sohbet ekranı ----------
+    def build_chat(self):
+        top = tk.Frame(self.root, bg=PANEL)
+        top.pack(fill="x")
+        tk.Label(top, text="DWChat", font=("Segoe UI", 14, "bold"), bg=PANEL,
+                 fg=ACCENT).pack(side="left", padx=12, pady=8)
+        self.bilgi = tk.Label(top, text="", font=("Segoe UI", 10), bg=PANEL, fg=MUTED)
+        self.bilgi.pack(side="left")
+
+        # Yazma alanı (en altta sabit)
+        bottom = tk.Frame(self.root, bg=PANEL)
+        bottom.pack(side="bottom", fill="x")
+        self.entry = tk.Entry(bottom, font=FONT, bg=BG, fg=FG, insertbackground=FG, relief="flat")
+        self.entry.pack(side="left", fill="x", expand=True, padx=(10, 6), pady=10, ipady=6)
+        self.entry.bind("<Return>", lambda e: self.send_msg())
+        self.btn(bottom, "Gönder", self.send_msg).pack(side="right", padx=(0, 10), pady=10)
+        self.emoji_btn = tk.Button(bottom, text="😀", command=self.emoji_ac,
+                                   font=("Segoe UI Emoji", 14), bg=PANEL, fg=FG,
+                                   activebackground=BG, relief="flat", cursor="hand2")
+        self.emoji_btn.pack(side="right", padx=(0, 6))
+
+        body = tk.Frame(self.root, bg=BG)
+        body.pack(fill="both", expand=True)
+
+        # Sol: Sunucular
+        sol = tk.Frame(body, bg=PANEL, width=180)
+        sol.pack(side="left", fill="y")
+        sol.pack_propagate(False)
+        tk.Label(sol, text="Sunucular", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=10, pady=(10, 4))
+        tk.Button(sol, text="Listeden Kaldır", command=self.sunucu_kaldir, font=("Segoe UI", 9),
+                  bg=BG, fg=MUTED, activebackground=PANEL, relief="flat",
+                  cursor="hand2").pack(side="bottom", fill="x", padx=8, pady=(0, 8))
+        self.btn(sol, "Odaya Katıl", self.sunucu_ekle, renk="#3a7d4f").pack(side="bottom", fill="x", padx=8, pady=(4, 4))
+        self.btn(sol, "+ Oda Oluştur", self.oda_olustur).pack(side="bottom", fill="x", padx=8, pady=(4, 0))
+        self.sunucu_box = tk.Listbox(sol, height=1, bg=PANEL, fg=FG, font=FONT, relief="flat",
+                                     highlightthickness=0, selectbackground=ACCENT,
+                                     selectforeground="white", activestyle="none",
+                                     exportselection=False)
+        self.sunucu_box.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.sunucu_box.bind("<<ListboxSelect>>", self.sunucu_secildi)
+
+        # Sağ: Odada görülenler + Sohbeti temizle
+        sag = tk.Frame(body, bg=PANEL, width=170)
+        sag.pack(side="right", fill="y")
+        sag.pack_propagate(False)
+        tk.Label(sag, text="Odada görülenler", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=10, pady=(10, 4))
+        self.btn(sag, "🧹 Sohbeti Temizle", self.sohbeti_temizle,
+                 renk="#c0504d").pack(side="bottom", fill="x", padx=8, pady=8)
+        self.users_box = tk.Listbox(sag, height=1, bg=PANEL, fg=FG, font=FONT, relief="flat",
+                                    highlightthickness=0, selectbackground=PANEL,
+                                    activestyle="none")
+        self.users_box.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.users_box.bind("<Button-3>", self.kisi_sag_tik)
+        self.kisi_sirasi = []
+
+        # Orta: Mesajlar
+        chat = tk.Frame(body, bg=BG)
+        chat.pack(side="left", fill="both", expand=True)
+        scroll = tk.Scrollbar(chat)
+        scroll.pack(side="right", fill="y")
+        self.text = tk.Text(chat, height=1, bg=BG, fg=FG, font=FONT, wrap="word", relief="flat",
+                            state="disabled", yscrollcommand=scroll.set, padx=12, pady=10,
+                            cursor="arrow")
+        self.text.pack(fill="both", expand=True)
+        scroll.config(command=self.text.yview)
+        self.text.tag_config("me", foreground=ACCENT, font=("Segoe UI", 11, "bold"))
+        self.text.tag_config("other", foreground="#7fd88f", font=("Segoe UI", 11, "bold"))
+        self.text.tag_config("time", foreground=MUTED, font=("Segoe UI", 9))
+        self.text.tag_config("system", foreground=MUTED, font=("Segoe UI", 10, "italic"))
+        self.text.tag_config("error", foreground="#ff7b7b", font=("Segoe UI", 10, "italic"))
+        self.text.tag_config("etiket", foreground="#ffcc00", font=("Segoe UI", 11, "bold"))
+        self.text.tag_config("etiket_ben", foreground="#1e1f26", background="#ffcc00",
+                             font=("Segoe UI", 11, "bold"))
+        self.durt_yazisi = None
+
+    # ---------- Sunucular (odalar) ----------
+    def sunucu_listesini_ciz(self):
+        self.sunucu_box.delete(0, "end")
+        for i, oda in enumerate(self.ayar["odalar"]):
+            self.sunucu_box.insert("end", "  # " + oda)
+            if oda == self.oda_adi:
+                self.sunucu_box.selection_set(i)
+
+    def sunucu_secildi(self, _e=None):
+        sec = self.sunucu_box.curselection()
+        if sec:
+            oda = self.ayar["odalar"][sec[0]]
+            if oda != self.oda_adi or self.atildim:
+                self.oda_degistir(oda)
+
+    def oda_olustur(self, ad=None):
+        if ad is None:
+            ad = simpledialog.askstring("Oda Oluştur", "Yeni odanın adı ne olsun?\n(ör. arkadaşlar, sınıf, oyun)",
+                                        parent=self.root)
+        if not ad or not ad.strip():
+            return
+        temel = (oda_kodu(ad) or "dwchat-oda")[len("dwchat-"):][:40]
+        import random
+        kod = f"{temel}-{random.randint(1000, 9999)}"     # numara sayesinde oda yepyeni olur
+        self.oda_degistir(kod)
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(kod)
+        except tk.TclError:
+            pass
+        messagebox.showinfo("Oda oluşturuldu 👑",
+                            f"Odan hazır, sahibi sensin!\n\nOda kodu:  {kod}\n\n"
+                            "Arkadaşların 'Odaya Katıl'a basıp bu kodu yazınca odana girer.\n"
+                            "(Kod panoya kopyalandı, Ctrl+V ile yapıştırıp gönderebilirsin.)",
+                            parent=self.root)
+
+    def sunucu_ekle(self):
+        oda = simpledialog.askstring("Odaya Katıl",
+                                     "Katılmak istediğin odanın kodunu / adını yaz:",
+                                     parent=self.root)
+        if oda and oda.strip():
+            if not oda_kodu(oda):
+                messagebox.showwarning("DWChat", "Oda adı harf veya rakam içermeli.")
+                return
+            self.oda_degistir(oda.strip())
+
+    def sunucu_kaldir(self):
+        sec = self.sunucu_box.curselection()
+        if not sec:
+            return
+        oda = self.ayar["odalar"][sec[0]]
+        if len(self.ayar["odalar"]) == 1:
+            messagebox.showinfo("DWChat", "Son sunucuyu kaldıramazsın.")
+            return
+        if messagebox.askyesno("DWChat", f"'{oda}' listeden kaldırılsın mı?\n"
+                                         "(Oda internette açık kalır, sadece listenden çıkar.)"):
+            self.ayar["odalar"].remove(oda)
+            ayarlari_yaz(self.ayar)
+            if oda == self.oda_adi:
+                self.oda_degistir(self.ayar["odalar"][0])
+            else:
+                self.sunucu_listesini_ciz()
+
+    def oda_degistir(self, oda):
+        eski_topic = self.topic
+        if eski_topic:
+            threading.Thread(target=self.yayinla, args=(eski_topic, f"{self.name} odadan çıktı",
+                                                        "", [SISTEM_ETIKETI]), daemon=True).start()
+        self.gen += 1
+        self.oda_adi, self.topic = oda, oda_kodu(oda)
+        self.gorulen_idler, self.gecmis, self.kisiler = set(), [], set()
+        s = self.ayar["sahipler"].get(self.topic)
+        self.sahip = tuple(s) if s else None
+        self.sahip_goruldu = False
+        self.banlar = set(self.ayar["banlar"].get(self.topic, []))
+        self.yoneticiler = {tuple(y) for y in self.ayar["yoneticiler"].get(self.topic, [])}
+        self.kisi_cid = {}                       # ad -> son mesajındaki kimlik
+        self.giris_zamani = time.time()
+        self.atildim = False
+
+        if oda not in self.ayar["odalar"]:
+            self.ayar["odalar"].insert(0, oda)      # yeni oda en üste eklenir, sıra değişmez
+        self.ayar["son_oda"] = oda
+        ayarlari_yaz(self.ayar)
+        self.sunucu_listesini_ciz()
+
+        self.root.title(f"DWChat - {oda} - {self.name}")
+        self.bilgi.config(text=f"# {oda}  ·  Bu adı yazan herkes internetten katılabilir")
+        self.text.config(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.config(state="disabled")
+        self.users_box.delete(0, "end")
+        self.entry.config(state="normal")
+        self.entry.focus()
+
+        self.yerel_gecmisi_yukle()
+        gen, topic = self.gen, self.topic
+        threading.Thread(target=self.dinle, args=(gen, topic), daemon=True).start()
+        if self.name in self.banlar:
+            self.engelle("⛔ Bu odadan banlandın. Oda sahibi banını kaldırana kadar yazamazsın.")
+        else:
+            threading.Thread(target=self.yayinla, args=(topic, f"{self.name} odaya girdi",
+                                                        "", [SISTEM_ETIKETI]), daemon=True).start()
+        self.root.after(5000, lambda: self.sahiplik_kontrol(gen))
+
+    # ---------- Oda sahibi, at / banla ----------
+    def cid_etiketi(self, cid=None):
+        return "c_" + (cid or self.ayar["cid"])
+
+    def ben_sahip_miyim(self):
+        return self.sahip == (self.name, self.ayar["cid"])
+
+    def ben_yonetici_miyim(self):
+        return (self.name, self.ayar["cid"]) in self.yoneticiler
+
+    def yonetici_adlari(self):
+        return {a for a, _ in self.yoneticiler}
+
+    def sahiplik_kontrol(self, gen):
+        """Odanın sahibi yoksa sahip ol; sahibi biliniyorsa yeni gelenler öğrensin diye duyur."""
+        if gen != self.gen or self.sahip_goruldu:
+            return
+        if self.sahip is None:
+            ad, cid, metin = self.name, self.ayar["cid"], f"👑 {self.name} odanın sahibi oldu"
+        else:
+            ad, cid = self.sahip
+            metin = f"👑 Oda sahibi: {ad}"
+        threading.Thread(target=self.yayinla, args=(self.topic, metin, ad,
+                                                    [SISTEM_ETIKETI, SAHIP_ETIKETI, self.cid_etiketi(cid)]),
+                         daemon=True).start()
+
+    def engelle(self, yazi):
+        self.add_line([(f"• {yazi}", "error")])
+        self.entry.delete(0, "end")
+        self.entry.config(state="disabled")
+
+    def kisi_sag_tik(self, e):
+        if not self.kisi_sirasi:
+            return
+        i = self.users_box.nearest(e.y)
+        if i < 0 or i >= len(self.kisi_sirasi):
+            return
+        hedef = self.kisi_sirasi[i]
+        menu = tk.Menu(self.root, tearoff=0, bg=PANEL, fg=FG, activebackground=ACCENT,
+                       font=("Segoe UI", 10))
+        menu.add_command(label=hedef, state="disabled")
+        menu.add_separator()
+        sahip, yonetici = self.ben_sahip_miyim(), self.ben_yonetici_miyim()
+        if not (sahip or yonetici):
+            menu.add_command(label="Sadece oda sahibi ve yöneticiler atabilir", state="disabled")
+        elif hedef == self.name:
+            menu.add_command(label="Kendini atamazsın 🙂", state="disabled")
+        elif self.sahip and hedef == self.sahip[0]:
+            menu.add_command(label="Oda sahibine dokunulmaz 👑", state="disabled")
+        else:
+            menu.add_command(label="👢 Odadan At", command=lambda: self.mod_komut("kick", hedef))
+            if hedef in self.banlar:
+                menu.add_command(label="✅ Banı Kaldır", command=lambda: self.mod_komut("unban", hedef))
+            else:
+                menu.add_command(label="⛔ Banla", command=lambda: self.mod_komut("ban", hedef))
+            if sahip:
+                menu.add_separator()
+                if hedef in self.yonetici_adlari():
+                    menu.add_command(label="⭐ Yöneticiliği Al", command=lambda: self.mod_komut("unadmin", hedef))
+                elif self.kisi_cid.get(hedef):
+                    menu.add_command(label="⭐ Yönetici Yap", command=lambda: self.mod_komut("admin", hedef))
+                else:
+                    menu.add_command(label="⭐ Yönetici yapmak için önce bir mesaj yazması lazım",
+                                     state="disabled")
+        menu.tk_popup(e.x_root, e.y_root)
+
+    def mod_komut(self, tur, hedef):
+        metin = {"kick": f"👢 {hedef} odadan atıldı",
+                 "ban": f"⛔ {hedef} odadan banlandı",
+                 "unban": f"✅ {hedef} adlı kişinin banı kaldırıldı",
+                 "admin": f"⭐ {hedef} artık yönetici",
+                 "unadmin": f"{hedef} artık yönetici değil"}[tur]
+        if tur == "ban" and not messagebox.askyesno("DWChat", f"{hedef} banlansın mı?"):
+            return
+        etiketler = [SISTEM_ETIKETI, MOD_ETIKETI, tur, self.cid_etiketi(),
+                     "h_" + hedef.encode("utf-8").hex()]
+        if tur == "admin":
+            etiketler.append("y_" + self.kisi_cid[hedef])
+        threading.Thread(target=self.yayinla, args=(self.topic, metin, self.name, etiketler),
+                         daemon=True).start()
+
+    def sahip_mesaji(self, m, etiketler):
+        cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
+        ad = m.get("title")
+        if not ad or not cid:
+            return
+        if self.sahip is None:
+            self.sahip = (ad, cid)
+            self.ayar["sahipler"][self.topic] = [ad, cid]
+            ayarlari_yaz(self.ayar)
+        if self.sahip == (ad, cid):
+            self.sahip_goruldu = True
+            self.kisiler.add(ad)
+            self.kisileri_ciz()
+
+    def mod_mesaji(self, m, etiketler):
+        """Oda sahibinden / yöneticiden gelen komutu uygular."""
+        cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
+        veren = (m.get("title"), cid)
+        sahipten = bool(self.sahip) and veren == self.sahip
+        if not (sahipten or veren in self.yoneticiler):
+            return False                                   # yetkisiz / sahte komut, yok say
+        try:
+            hedef = next((bytes.fromhex(t[2:]).decode("utf-8", "ignore")
+                          for t in etiketler if t.startswith("h_")), None)
+        except ValueError:
+            return False
+        tur = next((t for t in ("kick", "ban", "unban", "admin", "unadmin") if t in etiketler), None)
+        if not hedef or not tur:
+            return False
+        if tur in ("admin", "unadmin") and not sahipten:
+            return False                                   # yönetici atamayı sadece sahip yapar
+        if self.sahip and hedef == self.sahip[0]:
+            return False                                   # sahibe dokunulmaz
+        if tur == "ban":
+            self.banlar.add(hedef)
+        elif tur == "unban":
+            self.banlar.discard(hedef)
+        elif tur == "admin":
+            ycid = next((t[2:] for t in etiketler if t.startswith("y_")), None)
+            if not ycid:
+                return False
+            self.yoneticiler = {y for y in self.yoneticiler if y[0] != hedef} | {(hedef, ycid)}
+        elif tur == "unadmin":
+            self.yoneticiler = {y for y in self.yoneticiler if y[0] != hedef}
+        self.ayar["banlar"][self.topic] = sorted(self.banlar)
+        self.ayar["yoneticiler"][self.topic] = sorted(list(y) for y in self.yoneticiler)
+        ayarlari_yaz(self.ayar)
+        self.kisileri_ciz()
+
+        if hedef == self.name:
+            if tur == "ban":
+                self.engelle("⛔ Bu odadan banlandın.")
+            elif tur == "admin":
+                self.add_line([("• ⭐ Artık bu odanın yöneticisisin! Sağdaki listede birine sağ tıklayıp "
+                                "atabilir / banlayabilirsin.", "system")])
+            elif tur == "unban":
+                self.entry.config(state="normal")
+                self.add_line([("• ✅ Banın kaldırıldı, tekrar yazabilirsin.", "system")])
+            elif tur == "kick" and m.get("time", 0) > self.giris_zamani:
+                self.atildim = True
+                self.engelle("👢 Odadan atıldın. Tekrar girmek için soldaki "
+                             "Sunucular listesinden odaya tıkla.")
+        return True
+
+    # ---------- Sohbeti temizle ----------
+    def sohbeti_temizle(self):
+        if not messagebox.askyesno("DWChat", "Bu odadaki eski mesajlar senin ekranından silinsin mi?\n"
+                                             "(Sadece sende silinir, diğer kişilerde kalır.)"):
+            return
+        self.ayar["temizlendi"][self.topic] = time.time()
+        ayarlari_yaz(self.ayar)
+        self.gecmis = []
+        self.yerel_gecmisi_kaydet()
+        self.text.config(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.config(state="disabled")
+        self.add_line([("• Sohbet temizlendi", "system")])
+
+    # ---------- Emoji sekmesi ----------
+    def emoji_ac(self):
+        if self.emoji_pencere and self.emoji_pencere.winfo_exists():
+            self.emoji_pencere.destroy()
+            return
+        p = tk.Toplevel(self.root)
+        self.emoji_pencere = p
+        p.title("Emoji")
+        p.configure(bg=PANEL)
+        p.resizable(False, False)
+        p.transient(self.root)
+        x = self.emoji_btn.winfo_rootx() - 300
+        y = self.emoji_btn.winfo_rooty() - 330
+        p.geometry(f"+{max(x, 0)}+{max(y, 60)}")
+
+        sekmeler = tk.Frame(p, bg=PANEL)
+        sekmeler.pack(fill="x", padx=6, pady=(6, 0))
+        izgara = tk.Frame(p, bg=PANEL)
+        izgara.pack(padx=6, pady=6)
+
+        def goster(ad):
+            for w in izgara.winfo_children():
+                w.destroy()
+            for n, e in enumerate(emoji_listesi(EMOJILER[ad])):
+                tk.Button(izgara, text=e, font=("Segoe UI Emoji", 15), width=2,
+                          bg=PANEL, fg=FG, activebackground=BG, relief="flat",
+                          cursor="hand2", command=lambda e=e: self.emoji_ekle(e)
+                          ).grid(row=n // 10, column=n % 10)
+
+        for ad in EMOJILER:
+            tk.Button(sekmeler, text=ad, font=("Segoe UI", 9), bg=BG, fg=FG,
+                      activebackground=ACCENT, relief="flat", cursor="hand2",
+                      command=lambda ad=ad: goster(ad)).pack(side="left", padx=2)
+        goster("Yüzler")
+
+    def emoji_ekle(self, e):
+        if str(self.entry.cget("state")) == "disabled":
+            return
+        self.entry.insert("insert", e)
+        self.entry.focus()
+
+    # ---------- @etiket: dürtme ----------
+    def durtuldum(self, kim):
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+            self.root.after(800, lambda: self.root.attributes("-topmost", False))
+            self.root.bell()
+        except tk.TclError:
+            pass
+        if self.durt_yazisi:
+            self.durt_yazisi.destroy()
+        yazi = tk.Label(self.root, text=f"👉 {kim}\nSENİ DÜRTTÜ!", font=("Segoe UI", 34, "bold"),
+                        bg="#ffcc00", fg="#1e1f26", padx=40, pady=25)
+        yazi.place(relx=0.5, rely=0.5, anchor="center")
+        self.durt_yazisi = yazi
+        self.root.after(3000, lambda: yazi.destroy() if yazi.winfo_exists() else None)
+
+        # pencereyi salla
+        try:
+            x, y = self.root.winfo_x(), self.root.winfo_y()
+        except tk.TclError:
+            return
+        for i, dx in enumerate([12, -12, 10, -10, 6, -6, 3, -3, 0]):
+            self.root.after(40 * i, lambda dx=dx: self.root.geometry(f"+{x + dx}+{y}"))
+
+    # ---------- Mesajları göster ----------
+    def add_line(self, parts):
+        self.text.config(state="normal")
+        for txt, tag in parts:
+            self.text.insert("end", txt, tag)
+        self.text.insert("end", "\n")
+        self.text.config(state="disabled")
+        self.text.see("end")
+
+    def kisi_ekle(self, ad):
+        if ad and ad not in self.kisiler:
+            self.kisiler.add(ad)
+            self.kisileri_ciz()
+
+    def kisileri_ciz(self):
+        self.users_box.delete(0, "end")
+        self.kisi_sirasi = sorted(self.kisiler, key=str.lower)
+        for u in self.kisi_sirasi:
+            if self.sahip and u == self.sahip[0]:
+                isaret = "👑 "
+            elif u in self.banlar:
+                isaret = "⛔ "
+            elif u in self.yonetici_adlari():
+                isaret = "⭐ "
+            else:
+                isaret = "● "
+            self.users_box.insert("end", isaret + u + (" (sen)" if u == self.name else ""))
+
+    def mesaj_goster(self, m):
+        """m: ntfy'dan gelen mesaj sözlüğü"""
+        if m.get("id") in self.gorulen_idler:
+            return
+        if m.get("time", 0) <= self.ayar["temizlendi"].get(self.topic, 0):
+            return                                      # temizlenmeden önceki mesaj
+        self.gorulen_idler.add(m.get("id"))
+        saat = datetime.datetime.fromtimestamp(m.get("time", time.time()))
+        bugun = saat.date() == datetime.date.today()
+        zaman = saat.strftime("%H:%M" if bugun else "%d.%m %H:%M")
+
+        etiketler = m.get("tags") or []
+        if SAHIP_ETIKETI in etiketler:
+            self.sahip_mesaji(m, etiketler)
+            self.add_line([(f"• {zaman}  {m.get('message', '')}", "system")])
+        elif MOD_ETIKETI in etiketler:
+            if not self.mod_mesaji(m, etiketler):
+                return
+            self.add_line([(f"• {zaman}  {m.get('message', '')}", "system")])
+        elif SISTEM_ETIKETI in etiketler:
+            self.add_line([(f"• {zaman}  {m.get('message', '')}", "system")])
+        else:
+            ad = m.get("title") or "Anonim"
+            if ad in self.banlar:
+                return                                    # banlı kişinin mesajı gizlenir
+            cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
+            yetkililer = self.yonetici_adlari() | ({self.sahip[0]} if self.sahip else set())
+            # KURAL: DWChat dışından (curl / site) yazmak sadece sahip ve yöneticilere serbest
+            if not cid and ad not in yetkililer:
+                self.add_line([(f"• {zaman}  🚫 DWChat dışından gönderilen bir mesaj gizlendi ({ad})", "system")])
+                return
+            # sahip/yönetici adını başka kimlikle kullanan = taklitçi
+            gercek = {a: c for a, c in self.yoneticiler}
+            if self.sahip:
+                gercek[self.sahip[0]] = self.sahip[1]
+            sahte = cid and ad in gercek and gercek[ad] != cid
+            if cid and not sahte:
+                self.kisi_cid[ad] = cid
+            tag = "me" if ad == self.name and not sahte else "other"
+            metin = m.get("message", "")
+            parcalar = [(f"{zaman}  ", "time")]
+            if sahte:
+                parcalar.append(("⚠️ SAHTE ", "error"))
+            elif not cid:
+                parcalar.append(("🌐 ", "time"))
+            parcalar += [(ad, tag), (": ", None)]
+            for p in re.split(r"(@[^\s@]+)", metin):         # @etiketleri renklendir
+                if p.startswith("@") and len(p) > 1:
+                    parcalar.append((p, "etiket_ben" if p[1:].lower() == self.name.lower() else "etiket"))
+                elif p:
+                    parcalar.append((p, None))
+            self.add_line(parcalar)
+            self.kisi_ekle(ad)
+            if (ad != self.name and m.get("time", 0) > self.giris_zamani
+                    and re.search(r"@" + re.escape(self.name) + r"(?![^\s@])", metin, re.IGNORECASE)):
+                self.durtuldum(ad)
+
+        self.gecmis.append({k: m.get(k) for k in ("id", "time", "title", "message", "tags")})
+        self.yerel_gecmisi_kaydet()
+
+    # ---------- Yerel geçmiş (12 saatten eski mesajlar kaybolmasın) ----------
+    def gecmis_dosyasi(self):
+        return os.path.join(KAYIT_KLASORU, self.topic + ".json")
+
+    def yerel_gecmisi_yukle(self):
+        try:
+            with open(self.gecmis_dosyasi(), encoding="utf-8") as f:
+                for m in json.load(f):
+                    self.mesaj_goster(m)
+        except (OSError, ValueError):
+            pass
+
+    def yerel_gecmisi_kaydet(self):
+        try:
+            os.makedirs(KAYIT_KLASORU, exist_ok=True)
+            with open(self.gecmis_dosyasi(), "w", encoding="utf-8") as f:
+                json.dump(self.gecmis[-500:], f, ensure_ascii=False)
+        except OSError:
+            pass
+
+    # ---------- İnternet ----------
+    def yayinla(self, topic, mesaj, baslik, etiketler=None):
+        veri = {"topic": topic, "message": mesaj}
+        if baslik:
+            veri["title"] = baslik
+        if etiketler:
+            veri["tags"] = etiketler
+        gen = self.gen
+        try:
+            internet_ac("/", json.dumps(veri, ensure_ascii=False).encode("utf-8")).read()
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                self.q.put({"_gen": gen, "_hata": "Çok hızlı / çok fazla mesaj gönderildi. Biraz bekle."})
+            else:
+                self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi (hata {e.code})."})
+        except Exception as e:
+            self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi: {e}"})
+        return False
+
+    def dinle(self, gen, topic):
+        """Odayı sürekli dinler; bağlantı koparsa kaldığı yerden yeniden bağlanır.
+        Oda değişince (gen değişince) kendiliğinden durur."""
+        son = "all"
+        hata_gosterildi = False
+        while self.calisiyor and self.gen == gen:
+            try:
+                with internet_ac(f"/{topic}/json?since={son}", timeout=90) as r:
+                    if hata_gosterildi:
+                        self.q.put({"_gen": gen, "_bilgi": "Bağlantı geri geldi."})
+                        hata_gosterildi = False
+                    for satir in r:
+                        if not self.calisiyor or self.gen != gen:
+                            return
+                        try:
+                            m = json.loads(satir.decode("utf-8"))
+                        except ValueError:
+                            continue
+                        if m.get("event") == "message":
+                            son = m["id"]
+                            m["_gen"] = gen
+                            self.q.put(m)
+            except Exception as e:
+                if self.gen != gen:
+                    return
+                if not hata_gosterildi:
+                    self.q.put({"_gen": gen, "_hata": f"Odaya bağlanılamıyor ({e}), tekrar deneniyor..."})
+                    hata_gosterildi = True
+                time.sleep(5)
+
+    def send_msg(self):
+        if str(self.entry.cget("state")) == "disabled":
+            return
+        text = self.entry.get().strip()[:3000]
+        if not text:
+            return
+        self.entry.delete(0, "end")
+        threading.Thread(target=self.yayinla, args=(self.topic, text, self.name, [self.cid_etiketi()]),
+                         daemon=True).start()
+
+    def poll(self):
+        try:
+            while True:
+                m = self.q.get_nowait()
+                if m.get("_gen") != self.gen:
+                    continue                            # eski odadan kalan mesaj
+                if "_hata" in m:
+                    self.add_line([(f"• {m['_hata']}", "error")])
+                elif "_bilgi" in m:
+                    self.add_line([(f"• {m['_bilgi']}", "system")])
+                else:
+                    self.mesaj_goster(m)
+        except queue.Empty:
+            pass
+        self.root.after(100, self.poll)
+
+    def close(self):
+        self.calisiyor = False
+        if self.topic:
+            # Ayrıldığını bildir (oda açık kalmaya devam eder)
+            t = threading.Thread(target=self.yayinla,
+                                 args=(self.topic, f"{self.name} odadan çıktı", "", [SISTEM_ETIKETI]),
+                                 daemon=True)
+            t.start()
+            t.join(timeout=3)
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    DWChat(root)
+    root.mainloop()

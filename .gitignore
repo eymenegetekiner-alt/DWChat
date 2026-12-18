@@ -1,0 +1,7 @@
+__pycache__/
+DWChat_gecmis/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk

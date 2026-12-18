@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>DWChat</title>
+<style>
+  :root{--bg:#1e1f26;--panel:#2a2c36;--fg:#e8e8ee;--muted:#8a8d9a;--accent:#5b8cff;--green:#3a7d4f;--red:#c0504d;--yellow:#ffcc00}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:"Segoe UI",Roboto,sans-serif;font-size:16px}
+  button{font:inherit;border:0;border-radius:10px;cursor:pointer}
+  input{font:inherit}
+  .btn{background:var(--accent);color:#fff;padding:12px 14px}
+  .btn.green{background:var(--green)} .btn.red{background:var(--red)} .btn.ghost{background:var(--bg);color:var(--muted)}
+  .hidden{display:none!important}
+
+  /* giriş */
+  #login{height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+  #login .box{width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
+  #login h1{color:var(--accent);text-align:center;font-size:40px;margin:0 0 12px}
+  #login label{color:var(--muted);font-size:14px}
+  .inp{background:var(--panel);color:var(--fg);border:0;border-radius:10px;padding:12px;width:100%;outline:none}
+  .hint{color:var(--muted);font-size:12px;text-align:center}
+
+  /* sohbet */
+  #chat{height:100%;display:flex;flex-direction:column}
+  header{background:var(--panel);display:flex;align-items:center;gap:8px;padding:10px;padding-top:max(10px,env(safe-area-inset-top))}
+  header .title{flex:1;min-width:0}
+  header .title b{color:var(--accent);font-size:18px}
+  header .title div{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .icon{background:transparent;color:var(--fg);font-size:22px;padding:6px 10px}
+  #msgs{flex:1;overflow-y:auto;padding:10px 12px;word-wrap:break-word}
+  .m{margin:4px 0;line-height:1.35}
+  .m .t{color:var(--muted);font-size:11px;margin-right:6px}
+  .m .me{color:var(--accent);font-weight:bold}
+  .m .other{color:#7fd88f;font-weight:bold}
+  .sys{color:var(--muted);font-style:italic;font-size:13px;margin:3px 0}
+  .err{color:#ff7b7b;font-style:italic;font-size:13px;margin:3px 0}
+  .tag{color:var(--yellow);font-weight:bold}
+  .tagme{background:var(--yellow);color:var(--bg);font-weight:bold;border-radius:4px;padding:0 3px}
+  .fake{color:#ff7b7b;font-weight:bold}
+  footer{background:var(--panel);display:flex;gap:6px;padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  footer .inp{background:var(--bg)}
+
+  /* çekmeceler */
+  .drawer{position:fixed;top:0;bottom:0;width:78%;max-width:300px;background:var(--panel);z-index:20;display:flex;flex-direction:column;padding:14px;gap:8px;transition:transform .2s;padding-top:max(14px,env(safe-area-inset-top))}
+  #rooms{left:0;transform:translateX(-105%)} #users{right:0;transform:translateX(105%)}
+  .drawer.open{transform:none!important}
+  .drawer h3{margin:0 0 6px;color:var(--muted);font-size:14px}
+  .list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+  .item{padding:10px;border-radius:8px;background:var(--bg)}
+  .item.sel{background:var(--accent);color:#fff}
+  #shade{position:fixed;inset:0;background:#0008;z-index:10}
+
+  /* emoji ve menüler */
+  #emoji{position:fixed;left:8px;right:8px;bottom:70px;background:var(--panel);border-radius:12px;padding:8px;z-index:30;max-height:45%;display:flex;flex-direction:column}
+  #emoji .tabs{display:flex;gap:4px;margin-bottom:6px;flex-wrap:wrap}
+  #emoji .tabs button{background:var(--bg);color:var(--fg);padding:6px 10px;font-size:13px}
+  #emoji .grid{overflow-y:auto;display:grid;grid-template-columns:repeat(8,1fr)}
+  #emoji .grid button{background:transparent;font-size:26px;padding:4px}
+  #sheet{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-radius:16px 16px 0 0;padding:14px;z-index:40;display:flex;flex-direction:column;gap:8px;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+  #sheet .who{color:var(--muted);text-align:center}
+  #modal{position:fixed;inset:0;background:#000a;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px}
+  #modal .box{background:var(--panel);border-radius:14px;padding:18px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
+  #modal .msg{white-space:pre-wrap}
+  #modal .row{display:flex;gap:8px} #modal .row button{flex:1}
+
+  /* dürtme */
+  #poke{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);background:var(--yellow);color:var(--bg);font-weight:bold;font-size:30px;text-align:center;padding:24px 30px;border-radius:16px;z-index:60;box-shadow:0 8px 30px #0008}
+  .shake{animation:shake .4s}
+  @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-12px)}40%{transform:translateX(12px)}60%{transform:translateX(-8px)}80%{transform:translateX(8px)}}
+</style>
+</head>
+<body>
+
+<div id="login">
+  <div class="box">
+    <h1>DWChat</h1>
+    <label>Adın</label>
+    <input id="lname" class="inp" maxlength="20" autocomplete="off">
+    <label>Oda adı / kodu</label>
+    <input id="lroom" class="inp" autocomplete="off">
+    <button class="btn" id="bjoin">Odaya Gir</button>
+    <button class="btn green" id="bcreate">+ Yeni Oda Oluştur</button>
+    <div class="hint">Oda oluştururken yukarıdaki kutuya odanın adını yaz</div>
+  </div>
+</div>
+
+<div id="chat" class="hidden">
+  <header>
+    <button class="icon" id="brooms">☰</button>
+    <div class="title"><b>DWChat</b><div id="info"></div></div>
+    <button class="icon" id="busers">👥</button>
+  </header>
+  <div id="msgs"></div>
+  <footer>
+    <button class="icon" id="bemoji">😀</button>
+    <input id="entry" class="inp" placeholder="Mesaj yaz..." autocomplete="off" maxlength="3000">
+    <button class="btn" id="bsend">Gönder</button>
+  </footer>
+</div>
+
+<div id="shade" class="hidden"></div>
+<div id="rooms" class="drawer">
+  <h3>Sunucular</h3>
+  <div class="list" id="roomlist"></div>
+  <button class="btn" id="bnewroom">+ Oda Oluştur</button>
+  <button class="btn green" id="bjoinroom">Odaya Katıl</button>
+  <button class="btn ghost" id="bremoveroom">Listeden Kaldır</button>
+</div>
+<div id="users" class="drawer">
+  <h3>Odada görülenler <small>(dokun: işlemler)</small></h3>
+  <div class="list" id="userlist"></div>
+  <button class="btn red" id="bclear">🧹 Sohbeti Temizle</button>
+</div>
+<div id="emoji" class="hidden"><div class="tabs"></div><div class="grid"></div></div>
+<div id="sheet" class="hidden"></div>
+<div id="modal" class="hidden"><div class="box"></div></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- sabitler
+const SERVIS = "https://ntfy.sh";
+const SISTEM = "dwchat_sistem", SAHIP = "dwchat_sahip", MOD = "dwchat_mod";
+const EMOJILER = {
+  "Yüzler": "😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😋😛😜🤪😎🤩🥳😏😒😞😔😟😕🙁😣😖😫😩🥺😢😭😤😠😡🤯😳🥵🥶😱😨😰😓🤗🤔🤭🤫🤥😶😐😑😬🙄😯😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕🤑🤠😈👿👻💀👽🤖💩",
+  "Eller": "👍👎👌✌️🤞🤟🤘🤙👈👉👆👇☝️✋🤚🖐️🖖👋🤝👏🙌👐🤲🙏✍️💪🦾",
+  "Kalpler": "❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝💯💢💥💫💦💨🔥⭐🌟✨⚡",
+  "Diğer": "🎉🎊🎁🎂🏆🥇⚽🏀🎮🕹️🎧🎵🎶📱💻🖥️⌨️🖱️🚗🚀✈️🏠🍕🍔🍟🌭🍿🍩🍪🍫🍦☕🥤🐶🐱🐭🐰🦊🐻🐼🐸🐵🦁🐯🌈☀️🌙⛄✅❌❓❗👀🤡"
+};
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- ayarlar
+function ayarOku(){
+  let a = {};
+  try { a = JSON.parse(localStorage.getItem("dwchat") || "{}"); } catch(e){}
+  a.ad ??= ""; a.odalar ??= []; a.temizlendi ??= {}; a.sahipler ??= {}; a.banlar ??= {}; a.yoneticiler ??= {};
+  if (!a.cid) a.cid = [...crypto.getRandomValues(new Uint8Array(6))].map(b=>b.toString(16).padStart(2,"0")).join("");
+  return a;
+}
+const ayar = ayarOku();
+const ayarYaz = () => { try { localStorage.setItem("dwchat", JSON.stringify(ayar)); } catch(e){} };
+ayarYaz();
+
+function odaKodu(ad){
+  const kod = ad.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+  return kod ? ("dwchat-" + kod).slice(0, 64) : null;
+}
+const hexYap = s => [...new TextEncoder().encode(s)].map(b=>b.toString(16).padStart(2,"0")).join("");
+const hexCoz = h => { try { return new TextDecoder().decode(new Uint8Array(h.match(/../g).map(x=>parseInt(x,16)))); } catch(e){ return null; } };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const cidEt = c => "c_" + (c || ayar.cid);
+
+// ---------------------------------------------------------------- durum
+let ben = null, oda = null, topic = null, kaynak = null, gen = 0;
+let gorulen, gecmis, kisiler, kisiCid, sahip, sahipGoruldu, banlar, yoneticiler, girisZamani, atildim;
+
+// ---------------------------------------------------------------- küçük pencereler
+function modal(mesaj, butonlar, girdi){
+  return new Promise(res => {
+    const box = $("modal").querySelector(".box");
+    box.innerHTML = `<div class="msg">${esc(mesaj)}</div>` +
+      (girdi !== undefined ? `<input class="inp" id="minp" value="${esc(girdi)}">` : "") +
+      `<div class="row">${butonlar.map((b,i)=>`<button class="btn ${i? "":"ghost"}" data-i="${i}">${esc(b)}</button>`).join("")}</div>`;
+    $("modal").classList.remove("hidden");
+    const inp = $("minp"); if (inp) inp.focus();
+    box.querySelectorAll("button").forEach(b => b.onclick = () => {
+      $("modal").classList.add("hidden");
+      res({i: +b.dataset.i, v: inp ? inp.value : null});
+    });
+  });
+}
+const bilgi = m => modal(m, ["Tamam"]);
+const sor = async m => (await modal(m, ["Hayır", "Evet"])).i === 1;
+async function metinSor(m){ const r = await modal(m, ["İptal", "Tamam"], ""); return r.i === 1 ? r.v : null; }
+
+// ---------------------------------------------------------------- giriş
+$("lname").value = ayar.ad;
+$("lroom").value = ayar.son_oda || ayar.odalar[0] || "";
+$("bjoin").onclick = () => gir(false);
+$("bcreate").onclick = () => gir(true);
+$("lroom").onkeydown = e => { if (e.key === "Enter") gir(false); };
+
+async function gir(olustur){
+  const ad = $("lname").value.trim().slice(0, 20), o = $("lroom").value.trim();
+  if (!ad) return bilgi("Önce bir ad yaz.");
+  if (!odaKodu(o)) return bilgi(olustur ? "Yeni odanın adını oda kutusuna yaz." : "Bir oda adı yaz (harf veya rakam içermeli).");
+  ben = ad; ayar.ad = ad; ayarYaz();
+  $("login").classList.add("hidden"); $("chat").classList.remove("hidden");
+  if (olustur) odaOlustur(o); else odaDegistir(o);
+}
+
+// ---------------------------------------------------------------- odalar
+function odalariCiz(){
+  $("roomlist").innerHTML = ayar.odalar.map((o,i) =>
+    `<div class="item ${o === oda ? "sel" : ""}" data-i="${i}"># ${esc(o)}</div>`).join("");
+  $("roomlist").querySelectorAll(".item").forEach(el => el.onclick = () => {
+    const o = ayar.odalar[+el.dataset.i];
+    cekmeceKapat();
+    if (o !== oda || atildim) odaDegistir(o);
+  });
+}
+
+async function odaOlustur(ad){
+  if (ad == null) ad = await metinSor("Yeni odanın adı ne olsun? (ör. arkadaşlar, sınıf, oyun)");
+  if (!ad || !ad.trim()) return;
+  const temel = (odaKodu(ad) || "dwchat-oda").slice(7, 47);
+  const kod = `${temel}-${1000 + Math.floor(Math.random()*9000)}`;
+  odaDegistir(kod);
+  try { await navigator.clipboard.writeText(kod); } catch(e){}
+  bilgi(`Odan hazır, sahibi sensin! 👑\n\nOda kodu:  ${kod}\n\nArkadaşların "Odaya Katıl"a basıp bu kodu yazınca odana girer.`);
+}
+
+$("bnewroom").onclick = () => { cekmeceKapat(); odaOlustur(); };
+$("bjoinroom").onclick = async () => {
+  cekmeceKapat();
+  const o = await metinSor("Katılmak istediğin odanın kodunu / adını yaz:");
+  if (!o || !o.trim()) return;
+  if (!odaKodu(o)) return bilgi("Oda adı harf veya rakam içermeli.");
+  odaDegistir(o.trim());
+};
+$("bremoveroom").onclick = async () => {
+  if (ayar.odalar.length <= 1) return bilgi("Son sunucuyu kaldıramazsın.");
+  if (!await sor(`'${oda}' listeden kaldırılsın mı?\n(Oda internette açık kalır, sadece listenden çıkar.)`)) return;
+  ayar.odalar = ayar.odalar.filter(o => o !== oda); ayarYaz();
+  cekmeceKapat(); odaDegistir(ayar.odalar[0]);
+};
+
+function odaDegistir(yeni){
+  if (topic) yayinla(topic, `${ben} odadan çıktı`, "", [SISTEM]);
+  if (kaynak) { kaynak.close(); kaynak = null; }
+  gen++;
+  oda = yeni; topic = odaKodu(yeni);
+  gorulen = new Set(); gecmis = []; kisiler = new Set(); kisiCid = {};
+  const s = ayar.sahipler[topic]; sahip = s ? s.slice() : null; sahipGoruldu = false;
+  banlar = new Set(ayar.banlar[topic] || []);
+  yoneticiler = (ayar.yoneticiler[topic] || []).map(y => y.slice());
+  girisZamani = Date.now()/1000; atildim = false;
+  if (!ayar.odalar.includes(yeni)) ayar.odalar.unshift(yeni);
+  ayar.son_oda = yeni; ayarYaz();
+  odalariCiz();
+  $("info").textContent = `# ${yeni} · Bu adı yazan herkes katılabilir`;
+  $("msgs").innerHTML = ""; kisileriCiz();
+  $("entry").disabled = false;
+
+  // yerel geçmiş
+  try { (JSON.parse(localStorage.getItem("dwchat_gecmis_" + topic) || "[]")).forEach(mesajGoster); } catch(e){}
+
+  dinle(gen, topic);
+  if (banlar.has(ben)) engelle("⛔ Bu odadan banlandın. Oda sahibi banını kaldırana kadar yazamazsın.");
+  else yayinla(topic, `${ben} odaya girdi`, "", [SISTEM]);
+  const g = gen; setTimeout(() => sahiplikKontrol(g), 5000);
+}
+
+function gecmisKaydet(){
+  try { localStorage.setItem("dwchat_gecmis_" + topic, JSON.stringify(gecmis.slice(-300))); } catch(e){}
+}
+
+// ---------------------------------------------------------------- internet
+async function yayinla(t, mesaj, baslik, etiketler){
+  const veri = {topic: t, message: mesaj};
+  if (baslik) veri.title = baslik;
+  if (etiketler) veri.tags = etiketler;
+  const g = gen;
+  try {
+    const r = await fetch(SERVIS + "/", {method: "POST", body: JSON.stringify(veri)});
+    if (r.status === 429) hata("Çok hızlı / çok fazla mesaj gönderildi. Biraz bekle.", g);
+    else if (!r.ok) hata(`Mesaj gönderilemedi (hata ${r.status}).`, g);
+    return r.ok;
+  } catch(e) { hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g); return false; }
+}
+
+function dinle(g, t){
+  let son = "all", hataVar = false;
+  const baglan = () => {
+    if (g !== gen) return;
+    const es = new EventSource(`${SERVIS}/${t}/sse?since=${son}`);
+    kaynak = es;
+    es.onopen = () => { if (hataVar) { sistem("Bağlantı geri geldi."); hataVar = false; } };
+    es.onmessage = e => {
+      if (g !== gen) return es.close();
+      let m; try { m = JSON.parse(e.data); } catch(x){ return; }
+      if (m.event !== "message") return;
+      son = m.id; mesajGoster(m);
+    };
+    es.onerror = () => {
+      es.close();
+      if (g !== gen) return;
+      if (!hataVar) { hata("Odaya bağlanılamıyor, tekrar deneniyor...", g); hataVar = true; }
+      setTimeout(baglan, 5000);
+    };
+  };
+  baglan();
+}
+
+$("bsend").onclick = gonder;
+$("entry").onkeydown = e => { if (e.key === "Enter") gonder(); };
+function gonder(){
+  if ($("entry").disabled) return;
+  const text = $("entry").value.trim().slice(0, 3000);
+  if (!text) return;
+  $("entry").value = "";
+  yayinla(topic, text, ben, [cidEt()]);
+}
+
+// ---------------------------------------------------------------- ekrana yazma
+function satir(html, sinif){
+  const box = $("msgs");
+  const altta = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const d = document.createElement("div"); d.className = sinif || "m"; d.innerHTML = html;
+  box.appendChild(d);
+  if (altta || sinif !== "m") box.scrollTop = box.scrollHeight;
+}
+const sistem = t => satir("• " + esc(t), "sys");
+function hata(t, g){ if (g === undefined || g === gen) satir("• " + esc(t), "err"); }
+function engelle(t){ hata(t); $("entry").value = ""; $("entry").disabled = true; }
+
+function zamanYaz(ts){
+  const d = new Date(ts*1000), bugun = d.toDateString() === new Date().toDateString();
+  const hh = String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0");
+  return bugun ? hh : `${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")} ${hh}`;
+}
+
+const yoneticiAdlari = () => new Set(yoneticiler.map(y => y[0]));
+const benSahipMiyim = () => !!sahip && sahip[0] === ben && sahip[1] === ayar.cid;
+const benYoneticiMiyim = () => yoneticiler.some(y => y[0] === ben && y[1] === ayar.cid);
+
+function mesajGoster(m){
+  if (gorulen.has(m.id)) return;
+  if ((m.time || 0) <= (ayar.temizlendi[topic] || 0)) return;
+  gorulen.add(m.id);
+  const zaman = zamanYaz(m.time || Date.now()/1000);
+  const et = m.tags || [];
+  const msg = m.message || "";
+
+  if (et.includes(SAHIP)) { sahipMesaji(m, et); satir(`• ${zaman}  ${esc(msg)}`, "sys"); }
+  else if (et.includes(MOD)) { if (!modMesaji(m, et)) return; satir(`• ${zaman}  ${esc(msg)}`, "sys"); }
+  else if (et.includes(SISTEM)) satir(`• ${zaman}  ${esc(msg)}`, "sys");
+  else {
+    const ad = m.title || "Anonim";
+    if (banlar.has(ad)) return;                         // banlı kişinin mesajı gizlenir
+    const cidT = et.find(t => t.startsWith("c_")); const cid = cidT ? cidT.slice(2) : null;
+    const yetkili = yoneticiAdlari(); if (sahip) yetkili.add(sahip[0]);
+    if (!cid && !yetkili.has(ad)) {                     // KURAL: dışarıdan yazmak yasak
+      satir(`• ${zaman}  🚫 DWChat dışından gönderilen bir mesaj gizlendi (${esc(ad)})`, "sys");
+      return;
+    }
+    const gercek = Object.fromEntries(yoneticiler); if (sahip) gercek[sahip[0]] = sahip[1];
+    const sahte = !!cid && (ad in gercek) && gercek[ad] !== cid;
+    if (cid && !sahte) kisiCid[ad] = cid;
+    const sinif = (ad === ben && !sahte) ? "me" : "other";
+    const govde = msg.split(/(@[^\s@]+)/).map(p =>
+      p.startsWith("@") && p.length > 1
+        ? `<span class="${p.slice(1).toLowerCase() === ben.toLowerCase() ? "tagme" : "tag"}">${esc(p)}</span>`
+        : esc(p)).join("");
+    satir(`<span class="t">${zaman}</span>${sahte ? '<span class="fake">⚠️ SAHTE </span>' : (!cid ? "🌐 " : "")}` +
+          `<span class="${sinif}">${esc(ad)}</span>: ${govde}`);
+    kisiEkle(ad);
+    const re = new RegExp("@" + ben.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![^\\s@])", "i");
+    if (ad !== ben && (m.time || 0) > girisZamani && re.test(msg)) durtuldum(ad);
+  }
+  gecmis.push({id: m.id, time: m.time, title: m.title, message: m.message, tags: m.tags});
+  gecmisKaydet();
+}
+
+// ---------------------------------------------------------------- kişiler
+function kisiEkle(ad){ if (ad && !kisiler.has(ad)) { kisiler.add(ad); kisileriCiz(); } }
+let kisiSirasi = [];
+function kisileriCiz(){
+  kisiSirasi = [...kisiler].sort((a,b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  const yon = yoneticiAdlari();
+  $("userlist").innerHTML = kisiSirasi.map((u,i) => {
+    const isaret = sahip && u === sahip[0] ? "👑" : banlar.has(u) ? "⛔" : yon.has(u) ? "⭐" : "●";
+    return `<div class="item" data-i="${i}">${isaret} ${esc(u)}${u === ben ? " (sen)" : ""}</div>`;
+  }).join("");
+  $("userlist").querySelectorAll(".item").forEach(el => el.onclick = () => kisiMenusu(kisiSirasi[+el.dataset.i]));
+}
+
+function kisiMenusu(hedef){
+  const s = benSahipMiyim(), y = benYoneticiMiyim();
+  const secenekler = [];
+  if (!(s || y)) secenekler.push(["Sadece oda sahibi ve yöneticiler atabilir", null]);
+  else if (hedef === ben) secenekler.push(["Kendini atamazsın 🙂", null]);
+  else if (sahip && hedef === sahip[0]) secenekler.push(["Oda sahibine dokunulmaz 👑", null]);
+  else {
+    secenekler.push(["👢 Odadan At", () => modKomut("kick", hedef)]);
+    secenekler.push(banlar.has(hedef) ? ["✅ Banı Kaldır", () => modKomut("unban", hedef)]
+                                       : ["⛔ Banla", () => modKomut("ban", hedef)]);
+    if (s) {
+      if (yoneticiAdlari().has(hedef)) secenekler.push(["⭐ Yöneticiliği Al", () => modKomut("unadmin", hedef)]);
+      else if (kisiCid[hedef]) secenekler.push(["⭐ Yönetici Yap", () => modKomut("admin", hedef)]);
+      else secenekler.push(["⭐ Yönetici yapmak için önce bir mesaj yazması lazım", null]);
+    }
+  }
+  secenekler.push(["@ Dürt", () => { cekmeceKapat(); $("entry").value = `@${hedef} `; $("entry").focus(); }]);
+  const sh = $("sheet");
+  sh.innerHTML = `<div class="who">${esc(hedef)}</div>` +
+    secenekler.map((o,i) => `<button class="btn ${o[1] ? "" : "ghost"}" data-i="${i}">${esc(o[0])}</button>`).join("") +
+    `<button class="btn ghost" data-i="x">Kapat</button>`;
+  sh.classList.remove("hidden"); $("shade").classList.remove("hidden");
+  sh.querySelectorAll("button").forEach(b => b.onclick = () => {
+    sh.classList.add("hidden");
+    if (!$("users").classList.contains("open")) $("shade").classList.add("hidden");
+    const o = secenekler[b.dataset.i]; if (o && o[1]) o[1]();
+  });
+}
+
+// ---------------------------------------------------------------- sahip / yönetici
+function sahiplikKontrol(g){
+  if (g !== gen || sahipGoruldu) return;
+  let ad, cid, metin;
+  if (!sahip) { ad = ben; cid = ayar.cid; metin = `👑 ${ben} odanın sahibi oldu`; }
+  else { [ad, cid] = sahip; metin = `👑 Oda sahibi: ${ad}`; }
+  yayinla(topic, metin, ad, [SISTEM, SAHIP, cidEt(cid)]);
+}
+
+function sahipMesaji(m, et){
+  const c = et.find(t => t.startsWith("c_")), ad = m.title;
+  if (!ad || !c) return;
+  const cid = c.slice(2);
+  if (!sahip) { sahip = [ad, cid]; ayar.sahipler[topic] = sahip; ayarYaz(); }
+  if (sahip[0] === ad && sahip[1] === cid) { sahipGoruldu = true; kisiler.add(ad); kisileriCiz(); }
+}
+
+async function modKomut(tur, hedef){
+  const metin = {kick: `👢 ${hedef} odadan atıldı`, ban: `⛔ ${hedef} odadan banlandı`,
+                 unban: `✅ ${hedef} adlı kişinin banı kaldırıldı`, admin: `⭐ ${hedef} artık yönetici`,
+                 unadmin: `${hedef} artık yönetici değil`}[tur];
+  if (tur === "ban" && !await sor(`${hedef} banlansın mı?`)) return;
+  const et = [SISTEM, MOD, tur, cidEt(), "h_" + hexYap(hedef)];
+  if (tur === "admin") et.push("y_" + kisiCid[hedef]);
+  yayinla(topic, metin, ben, et);
+}
+
+function modMesaji(m, et){
+  const c = et.find(t => t.startsWith("c_")); const cid = c ? c.slice(2) : null;
+  const veren = m.title;
+  const sahiptenMi = !!sahip && sahip[0] === veren && sahip[1] === cid;
+  const yoneticidenMi = yoneticiler.some(y => y[0] === veren && y[1] === cid);
+  if (!(sahiptenMi || yoneticidenMi)) return false;   // yetkisiz / sahte komut
+  const h = et.find(t => t.startsWith("h_")); const hedef = h ? hexCoz(h.slice(2)) : null;
+  const tur = ["kick","ban","unban","admin","unadmin"].find(t => et.includes(t));
+  if (!hedef || !tur) return false;
+  if ((tur === "admin" || tur === "unadmin") && !sahiptenMi) return false;
+  if (sahip && hedef === sahip[0]) return false;
+  if (tur === "ban") banlar.add(hedef);
+  else if (tur === "unban") banlar.delete(hedef);
+  else if (tur === "admin") {
+    const y = et.find(t => t.startsWith("y_")); if (!y) return false;
+    yoneticiler = yoneticiler.filter(x => x[0] !== hedef).concat([[hedef, y.slice(2)]]);
+  } else if (tur === "unadmin") yoneticiler = yoneticiler.filter(x => x[0] !== hedef);
+  ayar.banlar[topic] = [...banlar].sort(); ayar.yoneticiler[topic] = yoneticiler; ayarYaz();
+  kisileriCiz();
+  if (hedef === ben) {
+    if (tur === "ban") engelle("⛔ Bu odadan banlandın.");
+    else if (tur === "unban") { $("entry").disabled = false; sistem("✅ Banın kaldırıldı, tekrar yazabilirsin."); }
+    else if (tur === "admin") sistem("⭐ Artık bu odanın yöneticisisin! 👥 listesinde birine dokunup atabilir / banlayabilirsin.");
+    else if (tur === "kick" && (m.time || 0) > girisZamani) {
+      atildim = true;
+      engelle("👢 Odadan atıldın. Tekrar girmek için ☰ menüsünden odaya dokun.");
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- dürtme
+function durtuldum(kim){
+  const eski = $("poke"); if (eski) eski.remove();
+  const d = document.createElement("div"); d.id = "poke";
+  d.innerHTML = `👉 ${esc(kim)}<br>SENİ DÜRTTÜ!`;
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 3000);
+  $("chat").classList.remove("shake"); void $("chat").offsetWidth; $("chat").classList.add("shake");
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch(e){}
+  try { window.Android && Android.titret(); } catch(e){}
+}
+
+// ---------------------------------------------------------------- sohbeti temizle
+$("bclear").onclick = async () => {
+  if (!await sor("Bu odadaki eski mesajlar senin ekranından silinsin mi?\n(Sadece sende silinir, diğer kişilerde kalır.)")) return;
+  ayar.temizlendi[topic] = Date.now()/1000; ayarYaz();
+  gecmis = []; gecmisKaydet();
+  $("msgs").innerHTML = ""; sistem("Sohbet temizlendi"); cekmeceKapat();
+};
+
+// ---------------------------------------------------------------- emoji
+function emojiListesi(s){
+  const l = []; const a = [...s];
+  for (let i = 0; i < a.length; i++) { let e = a[i]; if (a[i+1] === "\ufe0f") { e += "\ufe0f"; i++; } l.push(e); }
+  return l;
+}
+(function emojiKur(){
+  const tabs = $("emoji").querySelector(".tabs"), grid = $("emoji").querySelector(".grid");
+  const goster = ad => {
+    grid.innerHTML = emojiListesi(EMOJILER[ad]).map(e => `<button>${e}</button>`).join("");
+    grid.querySelectorAll("button").forEach(b => b.onclick = () => {
+      if ($("entry").disabled) return;
+      $("entry").value += b.textContent;
+    });
+  };
+  tabs.innerHTML = Object.keys(EMOJILER).map(k => `<button>${k}</button>`).join("");
+  tabs.querySelectorAll("button").forEach(b => b.onclick = () => goster(b.textContent));
+  goster("Yüzler");
+})();
+$("bemoji").onclick = () => $("emoji").classList.toggle("hidden");
+$("msgs").onclick = () => $("emoji").classList.add("hidden");
+
+// ---------------------------------------------------------------- çekmeceler
+function cekmeceKapat(){
+  $("rooms").classList.remove("open"); $("users").classList.remove("open");
+  $("shade").classList.add("hidden"); $("sheet").classList.add("hidden");
+}
+$("brooms").onclick = () => { $("rooms").classList.add("open"); $("shade").classList.remove("hidden"); };
+$("busers").onclick = () => { $("users").classList.add("open"); $("shade").classList.remove("hidden"); };
+$("shade").onclick = cekmeceKapat;
+
+// Android geri tuşu: önce açık olanı kapat
+window.geriTusu = () => {
+  if (!$("modal").classList.contains("hidden")) return true;
+  if (!$("sheet").classList.contains("hidden") || $("rooms").classList.contains("open") ||
+      $("users").classList.contains("open")) { cekmeceKapat(); return true; }
+  if (!$("emoji").classList.contains("hidden")) { $("emoji").classList.add("hidden"); return true; }
+  return false;
+};
+
+// uygulama kapanırken
+window.addEventListener("pagehide", () => {
+  if (topic) navigator.sendBeacon && navigator.sendBeacon(SERVIS + "/",
+    JSON.stringify({topic, message: `${ben} odadan çıktı`, tags: [SISTEM]}));
+});
+</script>
+</body>
+</html>

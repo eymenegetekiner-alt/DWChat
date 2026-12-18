@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="DWTema" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/arkaplan</item>
+        <item name="android:statusBarColor">@color/panel</item>
+        <item name="android:navigationBarColor">@color/panel</item>
+    </style>
+    <color name="arkaplan">#1E1F26</color>
+    <color name="panel">#2A2C36</color>
+</resources>
