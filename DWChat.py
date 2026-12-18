@@ -35,6 +35,8 @@ KAYIT_KLASORU = os.path.join(KLASOR, "DWChat_gecmis")
 SISTEM_ETIKETI = "dwchat_sistem"
 SAHIP_ETIKETI = "dwchat_sahip"
 MOD_ETIKETI = "dwchat_mod"
+# Claude (yapay zeka) her odada görünür; sadece bu kimlikle gelen "Claude" gerçektir
+CLAUDE = ("Claude", "claude7f3a")
 
 
 # Windows'taki Python bazen sitenin güvenlik sertifikasını tanımaz.
@@ -680,7 +682,9 @@ class DWChat:
             gercek = {a: c for a, c in self.yoneticiler}
             if self.sahip:
                 gercek[self.sahip[0]] = self.sahip[1]
+            gercek[CLAUDE[0]] = CLAUDE[1]
             sahte = cid and ad in gercek and gercek[ad] != cid
+            claude_mu = (ad, cid) == CLAUDE
             if cid and not sahte:
                 self.kisi_cid[ad] = cid
             tag = "me" if ad == self.name and not sahte else "other"
@@ -690,6 +694,8 @@ class DWChat:
                 parcalar.append(("⚠️ SAHTE ", "error"))
             elif not cid:
                 parcalar.append(("🌐 ", "time"))
+            elif claude_mu:
+                parcalar.append(("🤖 ", None))
             parcalar += [(ad, tag), (": ", None)]
             for p in re.split(r"(@[^\s@]+)", metin):         # @etiketleri renklendir
                 if p.startswith("@") and len(p) > 1:

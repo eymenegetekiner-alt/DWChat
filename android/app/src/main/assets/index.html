@@ -124,6 +124,8 @@ let SERVIS = "https://ntfy.sh";
 // Bazı internet sağlayıcıları ntfy.sh'nin https bağlantısını engelliyor: olmazsa http'ye geç
 const httpeGec = () => { if (SERVIS.startsWith("https")) { SERVIS = "http://ntfy.sh"; return true; } return false; };
 const SISTEM = "dwchat_sistem", SAHIP = "dwchat_sahip", MOD = "dwchat_mod";
+// Claude (yapay zeka) her odada görünür; sadece bu kimlikle gelen "Claude" gerçektir
+const CLAUDE = ["Claude", "claude7f3a"];
 const EMOJILER = {
   "Yüzler": "😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😋😛😜🤪😎🤩🥳😏😒😞😔😟😕🙁😣😖😫😩🥺😢😭😤😠😡🤯😳🥵🥶😱😨😰😓🤗🤔🤭🤫🤥😶😐😑😬🙄😯😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕🤑🤠😈👿👻💀👽🤖💩",
   "Eller": "👍👎👌✌️🤞🤟🤘🤙👈👉👆👇☝️✋🤚🖐️🖖👋🤝👏🙌👐🤲🙏✍️💪🦾",
@@ -358,14 +360,16 @@ function mesajGoster(m){
       return;
     }
     const gercek = Object.fromEntries(yoneticiler); if (sahip) gercek[sahip[0]] = sahip[1];
+    gercek[CLAUDE[0]] = CLAUDE[1];
     const sahte = !!cid && (ad in gercek) && gercek[ad] !== cid;
+    const claudeMu = ad === CLAUDE[0] && cid === CLAUDE[1];
     if (cid && !sahte) kisiCid[ad] = cid;
     const sinif = (ad === ben && !sahte) ? "me" : "other";
     const govde = msg.split(/(@[^\s@]+)/).map(p =>
       p.startsWith("@") && p.length > 1
         ? `<span class="${p.slice(1).toLowerCase() === ben.toLowerCase() ? "tagme" : "tag"}">${esc(p)}</span>`
         : esc(p)).join("");
-    satir(`<span class="t">${zaman}</span>${sahte ? '<span class="fake">⚠️ SAHTE </span>' : (!cid ? "🌐 " : "")}` +
+    satir(`<span class="t">${zaman}</span>${sahte ? '<span class="fake">⚠️ SAHTE </span>' : (!cid ? "🌐 " : claudeMu ? "🤖 " : "")}` +
           `<span class="${sinif}">${esc(ad)}</span>: ${govde}`);
     kisiEkle(ad);
     const re = new RegExp("@" + ben.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![^\\s@])", "i");
