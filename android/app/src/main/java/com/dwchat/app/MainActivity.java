@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
         ayar.setJavaScriptEnabled(true);
         ayar.setDomStorageEnabled(true);          // ayarlar ve geçmiş için localStorage
         ayar.setMediaPlaybackRequiresUserGesture(false);
+        // https engellenirse http://ntfy.sh'ye geçebilsin
+        ayar.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         web.setWebViewClient(new WebViewClient() {
             @Override

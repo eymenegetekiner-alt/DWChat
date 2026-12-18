@@ -120,7 +120,9 @@
 <script>
 "use strict";
 // ---------------------------------------------------------------- sabitler
-const SERVIS = "https://ntfy.sh";
+let SERVIS = "https://ntfy.sh";
+// Bazı internet sağlayıcıları ntfy.sh'nin https bağlantısını engelliyor: olmazsa http'ye geç
+const httpeGec = () => { if (SERVIS.startsWith("https")) { SERVIS = "http://ntfy.sh"; return true; } return false; };
 const SISTEM = "dwchat_sistem", SAHIP = "dwchat_sahip", MOD = "dwchat_mod";
 const EMOJILER = {
   "Yüzler": "😀😃😄😁😆😅😂🤣😊😇🙂😉😍🥰😘😋😛😜🤪😎🤩🥳😏😒😞😔😟😕🙁😣😖😫😩🥺😢😭😤😠😡🤯😳🥵🥶😱😨😰😓🤗🤔🤭🤫🤥😶😐😑😬🙄😯😴🤤😪😵🤐🥴🤢🤮🤧😷🤒🤕🤑🤠😈👿👻💀👽🤖💩",
@@ -262,19 +264,25 @@ async function yayinla(t, mesaj, baslik, etiketler){
   if (baslik) veri.title = baslik;
   if (etiketler) veri.tags = etiketler;
   const g = gen;
-  try {
-    const r = await fetch(SERVIS + "/", {method: "POST", body: JSON.stringify(veri)});
-    if (r.status === 429) hata("Çok hızlı / çok fazla mesaj gönderildi. Biraz bekle.", g);
-    else if (!r.ok) hata(`Mesaj gönderilemedi (hata ${r.status}).`, g);
-    return r.ok;
-  } catch(e) { hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g); return false; }
+  for (let deneme = 0; deneme < 2; deneme++) {
+    try {
+      const r = await fetch(SERVIS + "/", {method: "POST", body: JSON.stringify(veri)});
+      if (r.status === 429) hata("Çok hızlı / çok fazla mesaj gönderildi. Biraz bekle.", g);
+      else if (!r.ok) hata(`Mesaj gönderilemedi (hata ${r.status}).`, g);
+      return r.ok;
+    } catch(e) {
+      if (deneme === 0 && httpeGec()) continue;
+      hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g); return false;
+    }
+  }
 }
 
 function dinle(g, t){
   let son = "all", hataVar = false;
   const baglan = () => {
     if (g !== gen) return;
-    const es = new EventSource(`${SERVIS}/${t}/sse?since=${son}`);
+    const adres = `${SERVIS}/${t}/sse?since=${son}`;
+    const es = new EventSource(adres);
     kaynak = es;
     es.onopen = () => { if (hataVar) { sistem("Bağlantı geri geldi."); hataVar = false; } };
     es.onmessage = e => {
@@ -283,9 +291,13 @@ function dinle(g, t){
       if (m.event !== "message") return;
       son = m.id; mesajGoster(m);
     };
+    let acildi = false;
+    es.addEventListener("open", () => { acildi = true; });
     es.onerror = () => {
       es.close();
       if (g !== gen) return;
+      // https engelliyse hemen http ile dene
+      if (!acildi && adres.startsWith("https") && (httpeGec() || !SERVIS.startsWith("https"))) return baglan();
       if (!hataVar) { hata("Odaya bağlanılamıyor, tekrar deneniyor...", g); hataVar = true; }
       setTimeout(baglan, 5000);
     };
