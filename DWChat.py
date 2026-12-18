@@ -352,10 +352,6 @@ class DWChat:
                 self.sunucu_listesini_ciz()
 
     def oda_degistir(self, oda):
-        eski_topic = self.topic
-        if eski_topic:
-            threading.Thread(target=self.yayinla, args=(eski_topic, f"{self.name} odadan çıktı",
-                                                        "", [SISTEM_ETIKETI]), daemon=True).start()
         self.gen += 1
         self.oda_adi, self.topic = oda, oda_kodu(oda)
         self.gorulen_idler, self.gecmis, self.kisiler = set(), [], set()
@@ -388,7 +384,10 @@ class DWChat:
         threading.Thread(target=self.dinle, args=(gen, topic), daemon=True).start()
         if self.name in self.banlar:
             self.engelle("⛔ Bu odadan banlandın. Oda sahibi banını kaldırana kadar yazamazsın.")
-        else:
+        elif time.time() - self.ayar.setdefault("son_giris", {}).get(topic, 0) > 1800:
+            # günlük mesaj sınırı dolmasın diye "odaya girdi" en fazla yarım saatte bir yazılır
+            self.ayar["son_giris"][topic] = time.time()
+            ayarlari_yaz(self.ayar)
             threading.Thread(target=self.yayinla, args=(topic, f"{self.name} odaya girdi",
                                                         "", [SISTEM_ETIKETI]), daemon=True).start()
         self.root.after(5000, lambda: self.sahiplik_kontrol(gen))
@@ -744,7 +743,7 @@ class DWChat:
             return True
         except urllib.error.HTTPError as e:
             if e.code == 429:
-                self.q.put({"_gen": gen, "_hata": "Çok hızlı / çok fazla mesaj gönderildi. Biraz bekle."})
+                self.q.put({"_gen": gen, "_hata": "Mesaj sınırı doldu! ntfy.sh her internet bağlantısına günde 250 mesaj ve 5 dakikada 60 istek veriyor. Biraz bekle (günlük sınır 24 saatte sıfırlanır)."})
             else:
                 self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi (hata {e.code})."})
         except Exception as e:
@@ -809,13 +808,6 @@ class DWChat:
 
     def close(self):
         self.calisiyor = False
-        if self.topic:
-            # Ayrıldığını bildir (oda açık kalmaya devam eder)
-            t = threading.Thread(target=self.yayinla,
-                                 args=(self.topic, f"{self.name} odadan çıktı", "", [SISTEM_ETIKETI]),
-                                 daemon=True)
-            t.start()
-            t.join(timeout=3)
         self.root.destroy()
 
 

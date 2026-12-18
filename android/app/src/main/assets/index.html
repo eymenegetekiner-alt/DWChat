@@ -231,7 +231,6 @@ $("bremoveroom").onclick = async () => {
 };
 
 function odaDegistir(yeni){
-  if (topic) yayinla(topic, `${ben} odadan çıktı`, "", [SISTEM]);
   if (kaynak) { kaynak.close(); kaynak = null; }
   gen++;
   oda = yeni; topic = odaKodu(yeni);
@@ -252,7 +251,14 @@ function odaDegistir(yeni){
 
   dinle(gen, topic);
   if (banlar.has(ben)) engelle("⛔ Bu odadan banlandın. Oda sahibi banını kaldırana kadar yazamazsın.");
-  else yayinla(topic, `${ben} odaya girdi`, "", [SISTEM]);
+  else {
+    // günlük mesaj sınırı dolmasın diye "odaya girdi" en fazla yarım saatte bir yazılır
+    ayar.son_giris ??= {};
+    if (Date.now()/1000 - (ayar.son_giris[topic] || 0) > 1800) {
+      ayar.son_giris[topic] = Date.now()/1000; ayarYaz();
+      yayinla(topic, `${ben} odaya girdi`, "", [SISTEM]);
+    }
+  }
   const g = gen; setTimeout(() => sahiplikKontrol(g), 5000);
 }
 
@@ -269,7 +275,7 @@ async function yayinla(t, mesaj, baslik, etiketler){
   for (let deneme = 0; deneme < 2; deneme++) {
     try {
       const r = await fetch(SERVIS + "/", {method: "POST", body: JSON.stringify(veri)});
-      if (r.status === 429) hata("Çok hızlı / çok fazla mesaj gönderildi. Biraz bekle.", g);
+      if (r.status === 429) hata("Mesaj sınırı doldu! ntfy.sh her internet bağlantısına günde 250 mesaj ve 5 dakikada 60 istek veriyor. Biraz bekle (günlük sınır 24 saatte sıfırlanır).", g);
       else if (!r.ok) hata(`Mesaj gönderilemedi (hata ${r.status}).`, g);
       return r.ok;
     } catch(e) {
@@ -539,11 +545,6 @@ window.geriTusu = () => {
   return false;
 };
 
-// uygulama kapanırken
-window.addEventListener("pagehide", () => {
-  if (topic) navigator.sendBeacon && navigator.sendBeacon(SERVIS + "/",
-    JSON.stringify({topic, message: `${ben} odadan çıktı`, tags: [SISTEM]}));
-});
 </script>
 </body>
 </html>
