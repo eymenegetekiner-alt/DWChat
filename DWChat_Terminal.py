@@ -571,12 +571,6 @@ class Terminal:
  | |_| |  \\ V  V /   | |___| | | | (_| | |_
  |____/    \\_/\\_/     \\____|_| |_|\\__,_|\\__|   Terminal
 """, "mavi", "kalin"))
-        for _ in range(3):
-            if hashlib.sha256(getpass.getpass("Uygulama şifresi: ").strip().encode()).hexdigest() == GIRIS_SIFRESI_OZETI:
-                break
-            print(renk("Şifre yanlış.", "kirmizi"))
-        else:
-            return
         varsayilan = self.ayar.get("ad") or ""
         self.ad = (input(f"Adın [{varsayilan}]: ").strip() or varsayilan)[:20]
         while not self.ad:

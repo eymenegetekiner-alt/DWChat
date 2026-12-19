@@ -279,12 +279,7 @@ class DWChat:
         self.oda_entry = self.giris_kutusu(self.login)
         if self.ayar["odalar"]:
             self.oda_entry.insert(0, self.ayar.get("son_oda") or self.ayar["odalar"][0])
-        self.oda_entry.pack(ipady=6, pady=(0, 12))
-
-        tk.Label(self.login, text="Uygulama şifresi", bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
-        self.sifre_entry = self.giris_kutusu(self.login)
-        self.sifre_entry.config(show="•")
-        self.sifre_entry.pack(ipady=6, pady=(0, 18))
+        self.oda_entry.pack(ipady=6, pady=(0, 18))
 
         self.btn(self.login, "Odaya Gir", self.gir).pack(fill="x")
         self.btn(self.login, "+ Yeni Oda Oluştur", lambda: self.gir(olustur=True),
@@ -292,7 +287,7 @@ class DWChat:
         tk.Label(self.login, text="Oda oluştururken yukarıdaki kutuya odanın adını yaz",
                  bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(pady=(4, 0))
         self.root.bind("<Return>", lambda e: self.gir())
-        (self.sifre_entry if self.ayar["ad"] else self.name_entry).focus()
+        (self.oda_entry if self.ayar["ad"] else self.name_entry).focus()
 
     def giris_kutusu(self, parent):
         return tk.Entry(parent, font=FONT, width=34, bg=PANEL, fg=FG,
@@ -312,10 +307,6 @@ class DWChat:
         if not oda_kodu(oda):
             messagebox.showwarning("DWChat", "Bir oda adı yaz (harf veya rakam içermeli)."
                                    if not olustur else "Yeni odanın adını oda kutusuna yaz.")
-            return
-        if hashlib.sha256(self.sifre_entry.get().strip().encode()).hexdigest() != GIRIS_SIFRESI_OZETI:
-            messagebox.showerror("DWChat", "Şifre yanlış.")
-            self.sifre_entry.delete(0, "end")
             return
         try:
             self.kimlik.hazirla()                  # DWChat kimliğini al (ilk açılışta oluşturulur)
