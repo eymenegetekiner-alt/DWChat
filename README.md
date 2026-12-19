@@ -6,6 +6,9 @@
 
 - **Android:** [Releases](../../releases) sayfasındaki en son sürümden `DWChat.apk` dosyasını indirip kur.
 - **Windows:** `DWChat.py` dosyasını indir ve çift tıkla. Python yüklü olmalı, başka hiçbir şey gerekmez.
+- **Terminal (CMD):** `DWChat_Terminal.py` — pencere yok, sohbet CMD'de akar. Komutlar: `op`, `deop`, `kick`, `ban`, `unban`, `oda`, `olustur`, `kim`, `yardim`, `cikis`.
+
+Uygulamaya giriş şifre ister.
 
 İki sürüm birbiriyle konuşabilir: telefondaki ve bilgisayardaki kişiler aynı odada yazışır.
 
@@ -21,7 +24,7 @@
 
 ## Nasıl çalışır?
 
-Mesajlar DWChat'in kendi ücretsiz **Firebase Realtime Database**'inde saklanır (Google, Belçika sunucusu). Mesajlar silinmez, günlük mesaj sınırı yoktur ve yeni mesajlar anında gelir. Kimse başkasının mesajını silemez.
+Mesajlar DWChat'in kendi ücretsiz **Firebase Realtime Database**'inde saklanır (Google, Belçika sunucusu). Mesajlar silinmez, günlük mesaj sınırı yoktur ve yeni mesajlar anında gelir. Kimse başkasının mesajını silemez. Herkesin Firebase'in verdiği değiştirilemez bir kimliği vardır; kimse (curl ile bile) başkasının adına yazamaz ya da sahip/yönetici komutu veremez.
 
 > ⚠️ Oda adını bilen herkes odayı okuyabilir. Tahmin edilmesi zor bir oda adı seç ve şifre gibi özel bilgileri yazma.
 
@@ -30,5 +33,6 @@ Mesajlar DWChat'in kendi ücretsiz **Firebase Realtime Database**'inde saklanır
 | Yol | İçerik |
 |---|---|
 | `DWChat.py` | Windows / masaüstü sürümü (Python, tkinter) |
+| `DWChat_Terminal.py` | CMD sürümü (pencere yok) |
 | `android/` | Android uygulaması (WebView + `assets/index.html`) |
 | `.github/workflows/apk.yml` | Her gönderimde APK'yı otomatik derleyip Releases'e ekler |
