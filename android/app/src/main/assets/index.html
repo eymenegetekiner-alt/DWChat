@@ -80,8 +80,6 @@
     <input id="lname" class="inp" maxlength="20" autocomplete="off">
     <label>Oda adı / kodu</label>
     <input id="lroom" class="inp" autocomplete="off">
-    <label>Uygulama şifresi</label>
-    <input id="lpass" class="inp" type="password" inputmode="numeric" autocomplete="off">
     <button class="btn" id="bjoin">Odaya Gir</button>
     <button class="btn green" id="bcreate">+ Yeni Oda Oluştur</button>
     <div class="hint">Oda oluştururken yukarıdaki kutuya odanın adını yaz</div>
@@ -215,13 +213,12 @@ $("lname").value = ayar.ad;
 $("lroom").value = ayar.son_oda || ayar.odalar[0] || "";
 $("bjoin").onclick = () => gir(false);
 $("bcreate").onclick = () => gir(true);
-$("lpass").onkeydown = e => { if (e.key === "Enter") gir(false); };
+$("lroom").onkeydown = e => { if (e.key === "Enter") gir(false); };
 
 async function gir(olustur){
   const ad = $("lname").value.trim().slice(0, 20), o = $("lroom").value.trim();
   if (!ad) return bilgi("Önce bir ad yaz.");
   if (!odaKodu(o)) return bilgi(olustur ? "Yeni odanın adını oda kutusuna yaz." : "Bir oda adı yaz (harf veya rakam içermeli).");
-  if (await ozet($("lpass").value.trim()) !== GIRIS_SIFRESI_OZETI) { $("lpass").value = ""; return bilgi("Şifre yanlış."); }
   try { await tokenAl(); } catch(e) { return bilgi("Sunucuya bağlanılamadı: " + e.message + "\nİnternet bağlantını kontrol et."); }
   ben = ad; ayar.ad = ad; ayarYaz();
   $("login").classList.add("hidden"); $("chat").classList.remove("hidden");
