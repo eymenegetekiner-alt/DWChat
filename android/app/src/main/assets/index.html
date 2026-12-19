@@ -358,7 +358,9 @@ function mesajGoster(m){
     const cidT = et.find(t => t.startsWith("c_")); const cid = cidT ? cidT.slice(2) : null;
     const gercek = Object.fromEntries(yoneticiler); if (sahip) gercek[sahip[0]] = sahip[1];
     gercek[CLAUDE[0]] = CLAUDE[1];
-    const sahte = (ad in gercek) && gercek[ad] !== cid;   // korunan adı başka kimlikle / dışarıdan kullanan
+    // korunan adı başka kimlikle / dışarıdan kullanan = sahte (kimlik etiketinden önceki eski mesajlar hariç)
+    const eski = !cid && (m.time || 0) < 1797670000;
+    const sahte = (ad in gercek) && gercek[ad] !== cid && !eski;
     const claudeMu = ad === CLAUDE[0] && cid === CLAUDE[1];
     if (cid && !sahte) kisiCid[ad] = cid;
     const sinif = (ad === ben && !sahte) ? "me" : "other";

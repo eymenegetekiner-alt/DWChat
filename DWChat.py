@@ -39,6 +39,8 @@ SAHIP_ETIKETI = "dwchat_sahip"
 MOD_ETIKETI = "dwchat_mod"
 # Claude (yapay zeka) her odada görünür; sadece bu kimlikle gelen "Claude" gerçektir
 CLAUDE = ("Claude", "claude7f3a")
+# Bu tarihten (19.12.2026 11:46) önceki kimliksiz mesajlar "sahte" sayılmaz
+ESKI_MESAJ_SINIRI = 1797670000
 
 
 # Windows'taki Python bazen sitenin güvenlik sertifikasını tanımaz.
@@ -722,7 +724,10 @@ class DWChat:
             if self.sahip:
                 gercek[self.sahip[0]] = self.sahip[1]
             gercek[CLAUDE[0]] = CLAUDE[1]
-            sahte = ad in gercek and gercek[ad] != cid   # korunan adı başka kimlikle / dışarıdan kullanan
+            # korunan adı başka kimlikle / dışarıdan kullanan = sahte
+            # (kimlik etiketinden önceki eski mesajlar hariç)
+            eski = not cid and m.get("time", 0) < ESKI_MESAJ_SINIRI
+            sahte = ad in gercek and gercek[ad] != cid and not eski
             claude_mu = (ad, cid) == CLAUDE
             if cid and not sahte:
                 self.kisi_cid[ad] = cid
