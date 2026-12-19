@@ -15,10 +15,10 @@
   .hidden{display:none!important}
 
   /* giriş */
-  #login{height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
-  #login .box{width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
-  #login h1{color:var(--accent);text-align:center;font-size:40px;margin:0 0 12px}
-  #login label{color:var(--muted);font-size:14px}
+  #login,#hesap{height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+  #login .box,#hesap .box{width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px}
+  #login h1,#hesap h1{color:var(--accent);text-align:center;font-size:40px;margin:0 0 12px}
+  #login label,#hesap label{color:var(--muted);font-size:14px}
   .inp{background:var(--panel);color:var(--fg);border:0;border-radius:10px;padding:12px;width:100%;outline:none}
   .hint{color:var(--muted);font-size:12px;text-align:center}
 
@@ -73,11 +73,24 @@
 </head>
 <body>
 
-<div id="login">
+<div id="hesap">
   <div class="box">
     <h1>DWChat</h1>
-    <label>Adın</label>
-    <input id="lname" class="inp" maxlength="20" autocomplete="off">
+    <div id="hbaslik" style="text-align:center;color:var(--fg);font-size:18px;margin-bottom:6px"></div>
+    <div id="hnot" class="hint" style="color:#7fd88f;text-align:center"></div>
+    <label>Kullanıcı adı</label>
+    <input id="hkadi" class="inp" maxlength="20" autocomplete="off">
+    <label>Şifre</label>
+    <input id="hsifre" class="inp" type="password" autocomplete="off">
+    <div id="hdurum" class="hint" style="color:#ff7b7b"></div>
+    <button class="btn" id="hbtn">Giriş Yap</button>
+    <div id="hlink" style="color:var(--accent);font-weight:bold;font-size:15px;cursor:pointer;text-align:center;margin-top:12px"></div>
+  </div>
+</div>
+
+<div id="login" class="hidden">
+  <div class="box">
+    <h1 id="lhos">DWChat</h1>
     <label>Oda adı / kodu</label>
     <input id="lroom" class="inp" autocomplete="off">
     <button class="btn" id="bjoin">Odaya Gir</button>
@@ -122,7 +135,7 @@
 // ---------------------------------------------------------------- sabitler
 // DWChat'in Firebase veritabanı (herkes aynı yere bağlanır; günlük mesaj sınırı yok)
 const VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app";
-const SURUM = 4;                                              // bu uygulamanın sürümü
+const SURUM = 5;                                              // bu uygulamanın sürümü
 const SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json";
 const SON_100 = '?orderBy=%22%24key%22&limitToLast=100';
 const API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU";     // Firebase proje anahtarı (gizli değildir)
@@ -154,6 +167,75 @@ async function tokenAl(){
 async function ozet(metin){
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(metin));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
+// ---------- Hesap sistemi (uygulama içi; .py ile birebir aynı şifreleme) ----------
+const HESAP_ODASI = "dwchat-hesaplar-v1", HESAP_YINELEME = 120000;
+const _enc = new TextEncoder(), _dec = new TextDecoder();
+const _hex = b => [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("");
+const _hexBuf = h => new Uint8Array(h.match(/../g).map(x=>parseInt(x,16)));
+const _concat = (a,b) => { const o=new Uint8Array(a.length+b.length); o.set(a,0); o.set(b,a.length); return o; };
+const _sha = async bytes => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+async function _anahtar(sifre, tuzHex){
+  const km = await crypto.subtle.importKey("raw", _enc.encode(sifre), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    {name:"PBKDF2", salt:_hexBuf(tuzHex), iterations:HESAP_YINELEME, hash:"SHA-256"}, km, 256);
+  return new Uint8Array(bits);
+}
+async function _akisXor(anah, veri){
+  const out = new Uint8Array(veri.length); let i = 0, pos = 0;
+  while (pos < veri.length) {
+    const ctr = new Uint8Array([(i>>>24)&255,(i>>>16)&255,(i>>>8)&255,i&255]);
+    const blok = await _sha(_concat(anah, ctr));
+    for (let j = 0; j < blok.length && pos < veri.length; j++, pos++) out[pos] = veri[pos] ^ blok[j];
+    i++;
+  }
+  return out;
+}
+async function hesapBlobOlustur(kullanici, sifre, uid, rt){
+  const tuz = _hex(crypto.getRandomValues(new Uint8Array(16)));
+  const anah = await _anahtar(sifre, tuz);
+  return { k: kullanici, tuz,
+           d: _hex(await _sha(_concat(anah, _enc.encode("dogrula")))),
+           uid,
+           rt: _hex(await _akisXor(anah, _enc.encode(rt))) };
+}
+async function hesapCoz(blob, sifre){
+  try {
+    const anah = await _anahtar(sifre, blob.tuz);
+    if (_hex(await _sha(_concat(anah, _enc.encode("dogrula")))) !== blob.d) return null;
+    return { uid: blob.uid, rt: _dec.decode(await _akisXor(anah, _hexBuf(blob.rt))) };
+  } catch(e){ return null; }
+}
+async function hesaplariOku(){
+  const sonuc = {};
+  const r = await fetch(`${VERITABANI}/odalar/${HESAP_ODASI}.json`);
+  if (r.ok) {
+    const kayitlar = await r.json();
+    if (kayitlar) for (const a of Object.keys(kayitlar).sort()) {
+      try { const b = JSON.parse(kayitlar[a].message); if (b && b.k) sonuc[b.k.toLowerCase()] = b; } catch(e){}
+    }
+  }
+  return sonuc;
+}
+async function hesapYaz(blob, tok, uid){
+  const r = await fetch(`${VERITABANI}/odalar/${HESAP_ODASI}.json?auth=${tok}`,
+    {method:"POST", headers:{"Content-Type":"application/json"},
+     body: JSON.stringify({time:{".sv":"timestamp"}, message: JSON.stringify(blob), uid})});
+  return r.ok;
+}
+async function yeniKimlik(){
+  const r = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + API_ANAHTARI,
+    {method:"POST", headers:{"Content-Type":"application/json"}, body:'{"returnSecureToken":true}'});
+  if (!r.ok) throw new Error("kimlik alınamadı (" + r.status + ")");
+  const j = await r.json(); return {uid:j.localId, rt:j.refreshToken, token:j.idToken};
+}
+async function tokenAlRt(rt){
+  const r = await fetch("https://securetoken.googleapis.com/v1/token?key=" + API_ANAHTARI,
+    {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"},
+     body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(rt)});
+  if (!r.ok) throw new Error("giriş yenilenemedi (" + r.status + ")");
+  return (await r.json()).id_token;
 }
 const SISTEM = "dwchat_sistem", SAHIP = "dwchat_sahip", MOD = "dwchat_mod";
 // Claude (yapay zeka) her odada görünür; sadece bu kimlikle gelen "Claude" gerçektir
@@ -224,19 +306,76 @@ async function metinSor(m){ const r = await modal(m, ["İptal", "Tamam"], ""); r
   } catch(e) {}
 })();
 
-// ---------------------------------------------------------------- giriş
-$("lname").value = ayar.ad;
-$("lroom").value = ayar.son_oda || ayar.odalar[0] || "";
+// ---------------------------------------------------------------- hesap (giriş / kayıt)
+let hesapMod = "login";
+function hesapEkrani(mod){
+  hesapMod = mod;
+  const kayit = mod === "register";
+  $("hbaslik").textContent = kayit ? "Kayıt Ol" : "Giriş Yap";
+  $("hbtn").textContent = kayit ? "Kayıt Ol" : "Giriş Yap";
+  $("hnot").textContent = (kayit && (ayar.kimlik || {}).rt)
+    ? "Mevcut kimliğin var — kullanıcı adını yaz ve bir şifre belirle; sahipliğin korunur."
+    : "";
+  $("hdurum").textContent = "";
+  $("hlink").textContent = kayit ? "Zaten hesabın var mı?  Giriş Yap" : "Hesabın yok mu?  Kayıt Ol";
+  $("hbtn").disabled = false;
+  $("hesap").classList.remove("hidden");
+  $("login").classList.add("hidden");
+  $("hkadi").focus();
+}
+$("hlink").onclick = () => hesapEkrani(hesapMod === "login" ? "register" : "login");
+$("hbtn").onclick = hesapGonder;
+$("hsifre").onkeydown = e => { if (e.key === "Enter") hesapGonder(); };
+
+async function hesapGonder(){
+  const kadi = $("hkadi").value.trim().slice(0, 20), sifre = $("hsifre").value;
+  if (kadi.length < 2) { $("hdurum").style.color = "#ff7b7b"; $("hdurum").textContent = "Kullanıcı adı en az 2 karakter olmalı."; return; }
+  if (sifre.length < 3) { $("hdurum").style.color = "#ff7b7b"; $("hdurum").textContent = "Şifre en az 3 karakter olmalı."; return; }
+  $("hbtn").disabled = true;
+  $("hdurum").style.color = "var(--muted)"; $("hdurum").textContent = "Lütfen bekle...";
+  try {
+    const hesaplar = await hesaplariOku();
+    const kayit = hesaplar[kadi.toLowerCase()];
+    let uid, rt, ad;
+    if (hesapMod === "login") {
+      if (!kayit) throw new Error("Böyle bir hesap yok. Kayıt Ol'a geç.");
+      const res = await hesapCoz(kayit, sifre);
+      if (!res) throw new Error("Şifre yanlış.");
+      uid = res.uid; rt = res.rt; ad = kayit.k;
+    } else {
+      if (kayit) throw new Error("Bu kullanıcı adı alınmış. Giriş Yap'ı dene.");
+      let tok;
+      if ((ayar.kimlik || {}).rt && ayar.kimlik.uid) { uid = ayar.kimlik.uid; rt = ayar.kimlik.rt; tok = await tokenAlRt(rt); }
+      else { const y = await yeniKimlik(); uid = y.uid; rt = y.rt; tok = y.token; }
+      const blob = await hesapBlobOlustur(kadi, sifre, uid, rt);
+      if (!await hesapYaz(blob, tok, uid)) throw new Error("Hesap kaydedilemedi, tekrar dene.");
+      ad = kadi;
+    }
+    ayar.kimlik = {uid, rt};
+    token = null; tokenBitis = 0;                 // yeni kimliğe göre giriş anahtarı yenilensin
+    ben = ad; ayar.ad = ad; ayarYaz();
+    $("hesap").classList.add("hidden");
+    $("lhos").textContent = "Hoş geldin, " + ad + " 👋";
+    $("lroom").value = ayar.son_oda || ayar.odalar[0] || "";
+    $("login").classList.remove("hidden");
+    $("lroom").focus();
+  } catch(e) {
+    $("hdurum").style.color = "#ff7b7b"; $("hdurum").textContent = e.message;
+    $("hbtn").disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- oda seçimi
 $("bjoin").onclick = () => gir(false);
 $("bcreate").onclick = () => gir(true);
 $("lroom").onkeydown = e => { if (e.key === "Enter") gir(false); };
+hesapEkrani((ayar.kimlik || {}).rt ? "register" : "login");
 
 async function gir(olustur){
-  const ad = $("lname").value.trim().slice(0, 20), o = $("lroom").value.trim();
-  if (!ad) return bilgi("Önce bir ad yaz.");
+  const o = $("lroom").value.trim();
   if (!odaKodu(o)) return bilgi(olustur ? "Yeni odanın adını oda kutusuna yaz." : "Bir oda adı yaz (harf veya rakam içermeli).");
   try { await tokenAl(); } catch(e) { return bilgi("Sunucuya bağlanılamadı: " + e.message + "\nİnternet bağlantını kontrol et."); }
-  ben = ad; ayar.ad = ad; ayarYaz();
+  ayar.ad = ben; ayarYaz();
   $("login").classList.add("hidden"); $("chat").classList.remove("hidden");
   if (olustur) odaOlustur(o); else odaDegistir(o);
 }

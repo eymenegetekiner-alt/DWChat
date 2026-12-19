@@ -1,7 +1,7 @@
 {
   "masaustu": 7,
   "terminal": 3,
-  "android": 4,
+  "android": 5,
   "masaustu_url": "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/DWChat.py",
   "terminal_url": "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/DWChat_Terminal.py",
   "android_url": "https://github.com/eymenegetekiner-alt/DWChat/releases/latest/download/DWChat.apk"
