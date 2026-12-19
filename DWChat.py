@@ -35,7 +35,7 @@ from tkinter import simpledialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
-SURUM = 3                                                       # bu dosyanın sürümü
+SURUM = 4                                                       # bu dosyanın sürümü
 SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
 # Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
@@ -448,7 +448,8 @@ class DWChat:
         sec = self.sunucu_box.curselection()
         if sec:
             oda = self.ayar["odalar"][sec[0]]
-            if oda != self.oda_adi or self.atildim:
+            # aynı odaya tıklamak da odaya yeniden girer (atıldıysa / yazma yeri kilitlendiyse)
+            if oda != self.oda_adi or self.atildim or str(self.entry.cget("state")) == "disabled":
                 self.oda_degistir(oda)
 
     def oda_olustur(self, ad=None):
