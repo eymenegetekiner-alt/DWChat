@@ -40,6 +40,8 @@ import urllib.request
 
 # ------------------------------------------------------------------ ayarlar
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
+SURUM = 2                                                       # bu dosyanın sürümü
+SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"
 GIRIS_SIFRESI_OZETI = "1be8c0f146e05ecac0004f32da7d28bd6a4519d9e42570387a7e70af87d4ec46"
 SISTEM, SAHIP, MOD = "dwchat_sistem", "dwchat_sahip", "dwchat_mod"
@@ -293,7 +295,9 @@ class Terminal:
                 veri["tags"] = etiketler
             kod, _ = http_istek(f"{VERITABANI}/odalar/{topic}.json?auth={token}",
                                 json.dumps(veri, ensure_ascii=False).encode("utf-8"))
-            if not 200 <= kod < 300:
+            if kod == 401:
+                self.hata("Mesaj gönderilemedi: uygulaman eski olabilir, güncelle (hata 401).")
+            elif not 200 <= kod < 300:
                 self.hata(f"Mesaj gönderilemedi (hata {kod}).")
         except Exception as e:
             self.hata(f"Mesaj gönderilemedi: {e}")
@@ -560,6 +564,31 @@ class Terminal:
             return True
         return False
 
+    # ----- güncelleme
+    def guncelleme_kontrol(self):
+        try:
+            kod, t = http_istek(SURUM_ADRESI + "?t=" + str(int(time.time())), timeout=10)
+            bilgi = json.loads(t) if kod == 200 else {}
+        except Exception:
+            return
+        if bilgi.get("terminal", 0) <= SURUM or not bilgi.get("terminal_url"):
+            return
+        cevap = input(renk("DWChat Terminal'in yeni sürümü var! Güncelleyeyim mi? (e/h): ", "sari", "kalin"))
+        if cevap.strip().lower() not in ("e", "evet", "y", "yes"):
+            return
+        try:
+            kod, yeni = http_istek(bilgi["terminal_url"] + "?t=" + str(int(time.time())), timeout=30)
+            if kod != 200 or "class Terminal" not in yeni:
+                raise OSError(f"indirilemedi ({kod})")
+            with open(os.path.abspath(__file__), "w", encoding="utf-8") as f:
+                f.write(yeni)
+        except Exception as e:
+            print(renk(f"Güncellenemedi: {e}", "kirmizi"))
+            return
+        print(renk("Güncellendi ✅ Yeniden başlatılıyor...", "yesil"))
+        subprocess.call([sys.executable, os.path.abspath(__file__)])
+        os._exit(0)
+
     # ----- başlat
     def calistir(self):
         if os.name == "nt":
@@ -571,6 +600,7 @@ class Terminal:
  | |_| |  \\ V  V /   | |___| | | | (_| | |_
  |____/    \\_/\\_/     \\____|_| |_|\\__,_|\\__|   Terminal
 """, "mavi", "kalin"))
+        self.guncelleme_kontrol()
         varsayilan = self.ayar.get("ad") or ""
         self.ad = (input(f"Adın [{varsayilan}]: ").strip() or varsayilan)[:20]
         while not self.ad:

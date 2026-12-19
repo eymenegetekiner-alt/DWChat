@@ -28,12 +28,15 @@ import urllib.request
 import urllib.error
 import ssl
 import subprocess
+import sys
 import hashlib
 import urllib.parse
 from tkinter import simpledialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
+SURUM = 2                                                       # bu dosyanın sürümü
+SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
 # Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
 GIRIS_SIFRESI_OZETI = "1be8c0f146e05ecac0004f32da7d28bd6a4519d9e42570387a7e70af87d4ec46"
@@ -260,6 +263,36 @@ class DWChat:
         self.build_login()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
+        threading.Thread(target=self.surum_kontrol, daemon=True).start()
+
+    # ---------- Güncelleme ----------
+    def surum_kontrol(self):
+        try:
+            kod, t = http_istek(SURUM_ADRESI + "?t=" + str(int(time.time())), timeout=10)
+            bilgi = json.loads(t) if kod == 200 else {}
+        except Exception:
+            return
+        if bilgi.get("masaustu", 0) > SURUM and bilgi.get("masaustu_url"):
+            self.q.put({"_guncelle": bilgi["masaustu_url"], "_gen": None})
+
+    def guncelle(self, url):
+        if not messagebox.askyesno("DWChat", "DWChat'in yeni sürümü var! 🎉\n\nŞimdi güncelleyeyim mi?\n"
+                                             "(Eski sürüm mesaj gönderemeyebilir.)"):
+            return
+        try:
+            kod, yeni = http_istek(url + "?t=" + str(int(time.time())), timeout=30)
+            if kod != 200 or "class DWChat" not in yeni:
+                raise OSError(f"indirilemedi ({kod})")
+            dosya = os.path.abspath(__file__)
+            with open(dosya, "w", encoding="utf-8") as f:
+                f.write(yeni)
+        except Exception as e:
+            messagebox.showerror("DWChat", f"Güncellenemedi: {e}")
+            return
+        messagebox.showinfo("DWChat", "Güncellendi ✅ DWChat yeniden açılıyor.")
+        self.calisiyor = False
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=KLASOR)
+        os._exit(0)
 
     # ---------- Giriş ekranı ----------
     def build_login(self):
@@ -854,7 +887,8 @@ class DWChat:
                                json.dumps(veri, ensure_ascii=False).encode("utf-8"))
             if 200 <= kod < 300:
                 return True
-            self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi (hata {kod})."})
+            self.q.put({"_gen": gen, "_hata": "Mesaj gönderilemedi: uygulaman eski olabilir, güncelle (hata 401)."
+                        if kod == 401 else f"Mesaj gönderilemedi (hata {kod})."})
         except Exception as e:
             self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi: {e}"})
         return False
@@ -923,6 +957,9 @@ class DWChat:
         try:
             while True:
                 m = self.q.get_nowait()
+                if "_guncelle" in m:
+                    self.guncelle(m["_guncelle"])
+                    continue
                 if m.get("_gen") != self.gen:
                     continue                            # eski odadan kalan mesaj
                 if "_hata" in m:

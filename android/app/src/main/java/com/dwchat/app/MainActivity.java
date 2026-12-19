@@ -3,6 +3,7 @@ package com.dwchat.app;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -55,7 +56,11 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri u = request.getUrl();
-                return !"appassets.androidplatform.net".equals(u.getHost());
+                if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                try {   // dış linkleri (ör. güncelleme indirme) tarayıcıda aç
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (Exception ignored) { }
+                return true;
             }
         });
         web.addJavascriptInterface(new Kopru(this, web), "Android");
@@ -108,6 +113,16 @@ public class MainActivity extends Activity {
          * Mesajı ntfy.sh'ye Android'in kendisi gönderir (sayfa içinden gönderim
          * tarayıcı güvenliği yüzünden engelleniyor). Sonuç window.gonderSonuc(id, kod) ile döner.
          */
+        /** Bir linki telefonun tarayıcısında açar (ör. yeni APK'yı indirmek için). */
+        @JavascriptInterface
+        public void ac(final String adres) {
+            baglam.runOnUiThread(() -> {
+                try {
+                    baglam.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(adres)));
+                } catch (Exception ignored) { }
+            });
+        }
+
         @JavascriptInterface
         public void gonder(final String govde, final String id) {
             new Thread(() -> {
