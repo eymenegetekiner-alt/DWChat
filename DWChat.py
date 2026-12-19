@@ -36,7 +36,7 @@ from tkinter import filedialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
-SURUM = 5                                                       # bu dosyanın sürümü
+SURUM = 6                                                       # bu dosyanın sürümü
 SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
 # Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
@@ -870,15 +870,8 @@ class DWChat:
             if ad in self.banlar:
                 return                                    # banlı kişinin mesajı gizlenir
             cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
-            # sahip/yönetici adını başka kimlikle kullanan = taklitçi
-            gercek = {a: c for a, c in self.yoneticiler}
-            if self.sahip:
-                gercek[self.sahip[0]] = self.sahip[1]
-            gercek[CLAUDE[0]] = CLAUDE[1]
-            # korunan adı başka kimlikle / dışarıdan kullanan = sahte
-            # (kimlik etiketinden önceki eski mesajlar hariç)
-            eski = not cid and m.get("time", 0) < ESKI_MESAJ_SINIRI
-            sahte = ad in gercek and gercek[ad] != cid and not eski
+            # SAHTE uyarısı kaldırıldı (komut güvenliği yine kimlikle korunuyor)
+            sahte = False
             claude_mu = (ad, cid) == CLAUDE
             if cid and not sahte:
                 self.kisi_cid[ad] = cid
