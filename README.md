@@ -17,7 +17,7 @@
 - 👑 **Oda sahibi ve ⭐ yöneticiler:** Kurallara uymayanları **at** 👢, **banla** ⛔ ya da banını kaldır ✅.
 - 👉 **Dürtme:** Mesajda `@isim` yazınca o kişinin ekranında kocaman "SENİ DÜRTTÜ!" yazısı çıkar.
 - 😀 **Emoji paneli**, 🧹 **sohbeti temizle**, 📁 **sunucu listesi**.
-- 🚫 **Dışarıdan yazma engeli:** DWChat dışından (curl / site) gelen mesajlar gizlenir. Başkasının adını taklit edenler **⚠️ SAHTE** diye görünür.
+- 🌐 **Dışarıdan yazma:** curl / site ile de yazılabilir (🌐 işaretiyle görünür). Oda sahibinin, yöneticilerin ya da Claude'un adını taklit edenler **⚠️ SAHTE** diye görünür.
 
 ## Nasıl çalışır?
 

@@ -50,24 +50,37 @@ except ImportError:
 _baglanti = {"adres": SERVIS}
 
 
-def internet_ac(yol, veri=None, timeout=15):
-    """ntfy.sh'ye istek gönderir; https olmazsa http ile tekrar dener."""
-    for deneme in range(2):
-        adres = _baglanti["adres"] + yol
-        istek = urllib.request.Request(adres, data=veri, method="POST" if veri else "GET",
+def internet_ac(yol, veri=None, timeout=15, sadece_https=False):
+    """ntfy.sh'ye istek gönderir. Önce https denenir, olmazsa SADECE bu istek için http.
+    (Kalıcı olarak http'ye geçilmez: bazı internet sağlayıcıları http'de canlı yayını
+    tamponlayıp mesajları saatlerce geciktiriyor.)"""
+    adresler = ["https://ntfy.sh"] if sadece_https else ["https://ntfy.sh", "http://ntfy.sh"]
+    for i, kok in enumerate(adresler):
+        istek = urllib.request.Request(kok + yol, data=veri, method="POST" if veri else "GET",
                                        headers={"User-Agent": "DWChat/1.0",
                                                 "Content-Type": "application/json"})
         try:
-            if adres.startswith("https"):
+            if kok.startswith("https"):
                 return urllib.request.urlopen(istek, timeout=timeout, context=SSL_CTX)
             return urllib.request.urlopen(istek, timeout=timeout)
         except urllib.error.HTTPError:
             raise
         except (urllib.error.URLError, ssl.SSLError, OSError):
-            if deneme == 0 and _baglanti["adres"].startswith("https"):
-                _baglanti["adres"] = "http://ntfy.sh"
-                continue
-            raise
+            if i == len(adresler) - 1:
+                raise
+
+
+def satirlar(r):
+    """Gelen veriyi beklemeden satır satır verir (tamponda bekletmez)."""
+    tampon = b""
+    while True:
+        parca = r.read1(65536)
+        if not parca:
+            return
+        tampon += parca
+        while b"\n" in tampon:
+            satir, tampon = tampon.split(b"\n", 1)
+            yield satir
 
 
 def oda_kodu(ad):
@@ -672,17 +685,12 @@ class DWChat:
             if ad in self.banlar:
                 return                                    # banlı kişinin mesajı gizlenir
             cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
-            yetkililer = self.yonetici_adlari() | ({self.sahip[0]} if self.sahip else set())
-            # KURAL: DWChat dışından (curl / site) yazmak sadece sahip ve yöneticilere serbest
-            if not cid and ad not in yetkililer:
-                self.add_line([(f"• {zaman}  🚫 DWChat dışından gönderilen bir mesaj gizlendi ({ad})", "system")])
-                return
             # sahip/yönetici adını başka kimlikle kullanan = taklitçi
             gercek = {a: c for a, c in self.yoneticiler}
             if self.sahip:
                 gercek[self.sahip[0]] = self.sahip[1]
             gercek[CLAUDE[0]] = CLAUDE[1]
-            sahte = cid and ad in gercek and gercek[ad] != cid
+            sahte = ad in gercek and gercek[ad] != cid   # korunan adı başka kimlikle / dışarıdan kullanan
             claude_mu = (ad, cid) == CLAUDE
             if cid and not sahte:
                 self.kisi_cid[ad] = cid
@@ -755,30 +763,48 @@ class DWChat:
         Oda değişince (gen değişince) kendiliğinden durur."""
         son = "all"
         hata_gosterildi = False
-        while self.calisiyor and self.gen == gen:
+
+        def isle(satir):
+            nonlocal son
             try:
-                with internet_ac(f"/{topic}/json?since={son}", timeout=90) as r:
+                m = json.loads(satir.decode("utf-8"))
+            except ValueError:
+                return
+            if m.get("event") == "message":
+                son = m["id"]
+                m["_gen"] = gen
+                self.q.put(m)
+
+        while self.calisiyor and self.gen == gen:
+            # 1) Canlı bağlantı (sadece https: mesajlar anında gelir)
+            try:
+                with internet_ac(f"/{topic}/json?since={son}", timeout=90, sadece_https=True) as r:
                     if hata_gosterildi:
                         self.q.put({"_gen": gen, "_bilgi": "Bağlantı geri geldi."})
                         hata_gosterildi = False
-                    for satir in r:
+                    for satir in satirlar(r):
                         if not self.calisiyor or self.gen != gen:
                             return
-                        try:
-                            m = json.loads(satir.decode("utf-8"))
-                        except ValueError:
-                            continue
-                        if m.get("event") == "message":
-                            son = m["id"]
-                            m["_gen"] = gen
-                            self.q.put(m)
+                        isle(satir)
+                continue
+            except Exception:
+                if self.gen != gen:
+                    return
+            # 2) Canlı bağlantı kurulamadıysa: 8 sn'de bir yokla (https ya da http)
+            try:
+                with internet_ac(f"/{topic}/json?poll=1&since={son}", timeout=20) as r:
+                    for satir in r.read().split(b"\n"):
+                        isle(satir)
+                if hata_gosterildi:
+                    self.q.put({"_gen": gen, "_bilgi": "Bağlantı geri geldi."})
+                    hata_gosterildi = False
             except Exception as e:
                 if self.gen != gen:
                     return
                 if not hata_gosterildi:
                     self.q.put({"_gen": gen, "_hata": f"Odaya bağlanılamıyor ({e}), tekrar deneniyor..."})
                     hata_gosterildi = True
-                time.sleep(5)
+            time.sleep(8)
 
     def send_msg(self):
         if str(self.entry.cget("state")) == "disabled":
