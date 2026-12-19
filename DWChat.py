@@ -36,7 +36,7 @@ from tkinter import filedialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
-SURUM = 6                                                       # bu dosyanın sürümü
+SURUM = 7                                                       # bu dosyanın sürümü
 SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
 # Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
@@ -128,6 +128,92 @@ def dosya_yukle(yol):
     if url.startswith("http"):
         return url
     raise OSError(url or "yükleme başarısız")
+
+
+# ---------- Hesap sistemi (kullanıcı adı + şifre, uygulama içi; Firebase Auth değil) ----------
+# Hesaplar özel bir odada mesaj olarak saklanır. Kimlik (rt) şifreyle kilitlenir:
+# doğru şifreyi giren cihaz o hesabın kimliğini açar -> sahiplik her cihazda çalışır.
+HESAP_ODASI = "dwchat-hesaplar-v1"
+HESAP_YINELEME = 120000
+
+
+def _hesap_anahtar(sifre, tuz_hex):
+    return hashlib.pbkdf2_hmac("sha256", sifre.encode("utf-8"), bytes.fromhex(tuz_hex), HESAP_YINELEME)
+
+
+def _akis_xor(anahtar, veri):
+    """SHA256 sayaç modunda anahtar akışı ile XOR (Python ve JS'te birebir aynı sonuç)."""
+    cikti = bytearray()
+    i = 0
+    while len(cikti) < len(veri):
+        cikti += hashlib.sha256(anahtar + i.to_bytes(4, "big")).digest()
+        i += 1
+    return bytes(a ^ b for a, b in zip(veri, cikti))
+
+
+def hesap_blob_olustur(kullanici, sifre, uid, rt):
+    tuz = os.urandom(16).hex()
+    anahtar = _hesap_anahtar(sifre, tuz)
+    return {"k": kullanici, "tuz": tuz,
+            "d": hashlib.sha256(anahtar + b"dogrula").hexdigest(),      # şifre doğrulaması
+            "uid": uid,
+            "rt": _akis_xor(anahtar, rt.encode("utf-8")).hex()}         # kimlik, şifreyle kilitli
+
+
+def hesap_coz(blob, sifre):
+    """Şifre doğruysa (uid, rt), yanlışsa None."""
+    try:
+        anahtar = _hesap_anahtar(sifre, blob["tuz"])
+        if hashlib.sha256(anahtar + b"dogrula").hexdigest() != blob["d"]:
+            return None
+        return blob["uid"], _akis_xor(anahtar, bytes.fromhex(blob["rt"])).decode("utf-8")
+    except (KeyError, ValueError):
+        return None
+
+
+def hesaplari_oku():
+    """Hesap odasındaki tüm kayıtları okur: {kullanici_kucuk: blob} (en yeni kayıt geçerli)."""
+    kod, t = istek(f"/odalar/{HESAP_ODASI}.json")
+    sonuc = {}
+    if kod == 200 and t and t != "null":
+        try:
+            kayitlar = json.loads(t)
+        except ValueError:
+            return sonuc
+        for anahtar in sorted(kayitlar):                 # eski -> yeni, yeni üstüne yazar
+            try:
+                blob = json.loads(kayitlar[anahtar].get("message", ""))
+                if isinstance(blob, dict) and blob.get("k"):
+                    sonuc[blob["k"].lower()] = blob
+            except (ValueError, AttributeError):
+                pass
+    return sonuc
+
+
+def hesap_yaz(blob, token, uid):
+    veri = {"time": {".sv": "timestamp"}, "message": json.dumps(blob, ensure_ascii=False), "uid": uid}
+    kod, _ = istek(f"/odalar/{HESAP_ODASI}.json?auth={token}", json.dumps(veri).encode("utf-8"))
+    return 200 <= kod < 300
+
+
+def yeni_kimlik():
+    """Yeni anonim Firebase kimliği açar: (uid, rt, token)."""
+    kod, t = http_istek("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + API_ANAHTARI,
+                        b'{"returnSecureToken":true}')
+    if kod != 200:
+        raise OSError(f"kimlik alınamadı ({kod})")
+    j = json.loads(t)
+    return j["localId"], j["refreshToken"], j["idToken"]
+
+
+def token_al(rt):
+    """Bir refresh token'dan geçerli giriş anahtarı (idToken) üretir."""
+    govde = ("grant_type=refresh_token&refresh_token=" + urllib.parse.quote(rt)).encode()
+    kod, t = http_istek("https://securetoken.googleapis.com/v1/token?key=" + API_ANAHTARI,
+                        govde, tur="application/x-www-form-urlencoded")
+    if kod != 200:
+        raise OSError(f"giriş yenilenemedi ({kod})")
+    return json.loads(t)["id_token"]
 
 
 class Kimlik:
@@ -303,7 +389,9 @@ class DWChat:
         self.calisiyor = True
         self.emoji_pencere = None
 
-        self.build_login()
+        # Mevcut (eski) kimliği olan varsa, kullanıcı adına şifre belirlesin diye Kayıt ekranı açılır
+        ilk = "register" if (self.ayar.get("kimlik") or {}).get("rt") else "login"
+        self.build_hesap(ilk)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
         threading.Thread(target=self.surum_kontrol, daemon=True).start()
@@ -337,33 +425,134 @@ class DWChat:
         subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=KLASOR)
         os._exit(0)
 
-    # ---------- Giriş ekranı ----------
-    def build_login(self):
+    # ---------- Hesap ekranı (Giriş / Kayıt) ----------
+    def build_hesap(self, mod="login"):
+        self.hesap_mod = mod
+        for w in self.root.winfo_children():
+            w.destroy()
+        self.root.unbind("<Return>")
+        f = tk.Frame(self.root, bg=BG)
+        f.place(relx=0.5, rely=0.5, anchor="center")
+        self.hesap_frame = f
+
+        tk.Label(f, text="DWChat", font=("Segoe UI", 28, "bold"), bg=BG, fg=ACCENT).pack(pady=(0, 6))
+        baslik = "Giriş Yap" if mod == "login" else "Kayıt Ol"
+        tk.Label(f, text=baslik, font=("Segoe UI", 14), bg=BG, fg=FG).pack(pady=(0, 16))
+
+        if mod == "register" and (self.ayar.get("kimlik") or {}).get("rt"):
+            tk.Label(f, text="Mevcut kimliğin var — kullanıcı adını yaz ve bir şifre belirle.\n"
+                             "Böyle sahipliğin korunur ve her cihazdan girebilirsin.",
+                     bg=BG, fg="#7fd88f", font=("Segoe UI", 9), wraplength=300,
+                     justify="center").pack(pady=(0, 10))
+
+        tk.Label(f, text="Kullanıcı adı", bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
+        self.kadi_entry = self.giris_kutusu(f)
+        self.kadi_entry.pack(ipady=6, pady=(0, 12))
+
+        tk.Label(f, text="Şifre", bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
+        self.sifre_entry = self.giris_kutusu(f)
+        self.sifre_entry.config(show="•")
+        self.sifre_entry.pack(ipady=6, pady=(0, 8))
+
+        self.hesap_durum = tk.Label(f, text="", bg=BG, fg="#ff7b7b", font=("Segoe UI", 9),
+                                    wraplength=280, justify="left")
+        self.hesap_durum.pack(pady=(0, 8))
+
+        self.hesap_btn = self.btn(f, baslik, self.hesap_gonder)
+        self.hesap_btn.pack(fill="x")
+
+        if mod == "login":
+            alt_yazi, alt_hedef = "Hesabın yok mu?  Kayıt Ol", "register"
+        else:
+            alt_yazi, alt_hedef = "Zaten hesabın var mı?  Giriş Yap", "login"
+        link = tk.Label(f, text=alt_yazi, bg=BG, fg=ACCENT,
+                        font=("Segoe UI", 13, "bold"), cursor="hand2")
+        link.pack(pady=(16, 0))
+        link.bind("<Button-1>", lambda e: self.build_hesap(alt_hedef))
+
+        self.root.bind("<Return>", lambda e: self.hesap_gonder())
+        self.kadi_entry.focus()
+
+    def hesap_gonder(self):
+        kadi = self.kadi_entry.get().strip()[:20]
+        sifre = self.sifre_entry.get()
+        if len(kadi) < 2:
+            self.hesap_durum.config(fg="#ff7b7b", text="Kullanıcı adı en az 2 karakter olmalı.")
+            return
+        if len(sifre) < 3:
+            self.hesap_durum.config(fg="#ff7b7b", text="Şifre en az 3 karakter olmalı.")
+            return
+        self.hesap_btn.config(state="disabled")
+        self.hesap_durum.config(fg=MUTED, text="Lütfen bekle...")
+        threading.Thread(target=self._hesap_islem, args=(self.hesap_mod, kadi, sifre),
+                         daemon=True).start()
+
+    def _hesap_islem(self, mod, kadi, sifre):
+        try:
+            hesaplar = hesaplari_oku()
+        except Exception as e:
+            self.q.put({"_hesap": ("hata", f"Bağlanılamadı: {e}")})
+            return
+        var = hesaplar.get(kadi.lower())
+        if mod == "login":
+            if not var:
+                self.q.put({"_hesap": ("hata", "Böyle bir hesap yok. Kayıt Ol'a geç.")})
+                return
+            res = hesap_coz(var, sifre)
+            if not res:
+                self.q.put({"_hesap": ("hata", "Şifre yanlış.")})
+                return
+            uid, rt = res
+            ad = var.get("k", kadi)
+        else:   # register
+            if var:
+                self.q.put({"_hesap": ("hata", "Bu kullanıcı adı alınmış. Giriş Yap'ı dene.")})
+                return
+            try:
+                # yerelde kimlik varsa onu koru (sahipliğin kaybolmasın), yoksa yeni aç
+                k = self.ayar.get("kimlik")
+                if k and k.get("rt") and k.get("uid"):
+                    uid, rt = k["uid"], k["rt"]
+                    token = token_al(rt)
+                else:
+                    uid, rt, token = yeni_kimlik()
+                blob = hesap_blob_olustur(kadi, sifre, uid, rt)
+                if not hesap_yaz(blob, token, uid):
+                    self.q.put({"_hesap": ("hata", "Hesap kaydedilemedi, tekrar dene.")})
+                    return
+            except Exception as e:
+                self.q.put({"_hesap": ("hata", f"Kayıt olunamadı: {e}")})
+                return
+            ad = kadi
+        self.ayar["kimlik"] = {"uid": uid, "rt": rt}
+        ayarlari_yaz(self.ayar)
+        self.q.put({"_hesap": ("ok", ad)})
+
+    def hesap_basarili(self, ad):
+        self.name = ad
+        self.ayar["ad"] = ad
+        self.kimlik.token, self.kimlik.bitis = None, 0     # yeni kimliğe göre token yenilensin
+        self.root.unbind("<Return>")
+        self.hesap_frame.destroy()
+        self.build_oda_secim()
+
+    # ---------- Oda seçimi ----------
+    def build_oda_secim(self):
         self.login = tk.Frame(self.root, bg=BG)
         self.login.place(relx=0.5, rely=0.5, anchor="center")
-
-        tk.Label(self.login, text="DWChat", font=("Segoe UI", 28, "bold"),
-                 bg=BG, fg=ACCENT).pack(pady=(0, 20))
-
-        tk.Label(self.login, text="Adın", bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
-        self.name_entry = self.giris_kutusu(self.login)
-        self.name_entry.insert(0, self.ayar["ad"])
-        self.name_entry.pack(ipady=6, pady=(0, 12))
-
+        tk.Label(self.login, text=f"Hoş geldin, {self.name} 👋", font=("Segoe UI", 20, "bold"),
+                 bg=BG, fg=ACCENT).pack(pady=(0, 18))
         tk.Label(self.login, text="Sunucu (oda) adı — aynı adı yazan herkes aynı odaya girer",
                  bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
         self.oda_entry = self.giris_kutusu(self.login)
         if self.ayar["odalar"]:
             self.oda_entry.insert(0, self.ayar.get("son_oda") or self.ayar["odalar"][0])
         self.oda_entry.pack(ipady=6, pady=(0, 18))
-
         self.btn(self.login, "Odaya Gir", self.gir).pack(fill="x")
         self.btn(self.login, "+ Yeni Oda Oluştur", lambda: self.gir(olustur=True),
                  renk="#3a7d4f").pack(fill="x", pady=(8, 0))
-        tk.Label(self.login, text="Oda oluştururken yukarıdaki kutuya odanın adını yaz",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(pady=(4, 0))
         self.root.bind("<Return>", lambda e: self.gir())
-        (self.oda_entry if self.ayar["ad"] else self.name_entry).focus()
+        self.oda_entry.focus()
 
     def giris_kutusu(self, parent):
         return tk.Entry(parent, font=FONT, width=34, bg=PANEL, fg=FG,
@@ -375,22 +564,16 @@ class DWChat:
                          relief="flat", cursor="hand2", padx=10, pady=6)
 
     def gir(self, olustur=False):
-        name = self.name_entry.get().strip()[:20]
         oda = self.oda_entry.get().strip()
-        if not name:
-            messagebox.showwarning("DWChat", "Önce bir ad yaz.")
-            return
         if not oda_kodu(oda):
             messagebox.showwarning("DWChat", "Bir oda adı yaz (harf veya rakam içermeli)."
                                    if not olustur else "Yeni odanın adını oda kutusuna yaz.")
             return
         try:
-            self.kimlik.hazirla()                  # DWChat kimliğini al (ilk açılışta oluşturulur)
+            self.kimlik.hazirla()                  # hesabın kimliğiyle giriş anahtarını hazırla
         except Exception as e:
             messagebox.showerror("DWChat", f"Sunucuya bağlanılamadı: {e}\nİnternet bağlantını kontrol et.")
             return
-        self.name = name
-        self.ayar["ad"] = name
         self.root.unbind("<Return>")
         self.login.destroy()
         self.build_chat()
@@ -1086,6 +1269,14 @@ class DWChat:
                 m = self.q.get_nowait()
                 if "_guncelle" in m:
                     self.guncelle(m["_guncelle"])
+                    continue
+                if "_hesap" in m:
+                    tur, veri = m["_hesap"]
+                    if tur == "ok":
+                        self.hesap_basarili(veri)
+                    elif getattr(self, "hesap_btn", None):
+                        self.hesap_btn.config(state="normal")
+                        self.hesap_durum.config(fg="#ff7b7b", text=veri)
                     continue
                 if m.get("_gen") != self.gen:
                     continue                            # eski odadan kalan mesaj
