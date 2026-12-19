@@ -28,19 +28,24 @@ import urllib.request
 import urllib.error
 import ssl
 import subprocess
+import hashlib
+import urllib.parse
 from tkinter import simpledialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
+API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
+# Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
+GIRIS_SIFRESI_OZETI = "1be8c0f146e05ecac0004f32da7d28bd6a4519d9e42570387a7e70af87d4ec46"
 KLASOR = os.path.dirname(os.path.abspath(__file__))
 KAYIT_KLASORU = os.path.join(KLASOR, "DWChat_gecmis")
 SISTEM_ETIKETI = "dwchat_sistem"
 SAHIP_ETIKETI = "dwchat_sahip"
 MOD_ETIKETI = "dwchat_mod"
 # Claude (yapay zeka) her odada görünür; sadece bu kimlikle gelen "Claude" gerçektir
-CLAUDE = ("Claude", "claude7f3a")
-# Bu tarihten (19.12.2026 11:46) önceki kimliksiz mesajlar "sahte" sayılmaz
-ESKI_MESAJ_SINIRI = 1797670000
+CLAUDE = ("Claude", "fnWS9wFVdJS22TSH92zIgeoE3OG3")
+# Bu tarihten (19.12.2026 12:33) önceki kimliksiz mesajlar "sahte" sayılmaz
+ESKI_MESAJ_SINIRI = 1797672800
 
 
 # Windows'taki Python bazen sitenin güvenlik sertifikasını tanımaz.
@@ -58,10 +63,14 @@ SORGU_SON_100 = "?orderBy=%22%24key%22&limitToLast=100"     # odanın son 100 me
 
 def istek(yol, veri=None, timeout=15):
     """Veritabanına istek gönderir. Dönüş: (durum_kodu, cevap_metni)."""
-    url = VERITABANI + yol
+    return http_istek(VERITABANI + yol, veri, timeout=timeout)
+
+
+def http_istek(url, veri=None, tur="application/json", timeout=15):
+    """Bir adrese istek gönderir. Dönüş: (durum_kodu, cevap_metni)."""
     try:
         r = urllib.request.Request(url, data=veri, method="POST" if veri is not None else "GET",
-                                   headers={"User-Agent": "DWChat/2.0", "Content-Type": "application/json"})
+                                   headers={"User-Agent": "DWChat/2.0", "Content-Type": tur})
         with urllib.request.urlopen(r, timeout=timeout, context=SSL_CTX) as cevap:
             return cevap.status, cevap.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
@@ -71,11 +80,64 @@ def istek(yol, veri=None, timeout=15):
     # Python bağlanamadıysa (ör. sertifika sorunu) Windows'un curl'ü ile dene
     komut = [CURL, "-s", "-m", str(timeout), "-w", "\n%{http_code}"]
     if veri is not None:
-        komut += ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]
+        komut += ["-X", "POST", "-H", "Content-Type: " + tur, "--data-binary", "@-"]
     komut.append(url)
     p = subprocess.run(komut, input=veri, capture_output=True, timeout=timeout + 5, creationflags=PENCERESIZ)
     govde, _, kod = p.stdout.decode("utf-8", "replace").rpartition("\n")
     return int(kod or 0), govde
+
+
+class Kimlik:
+    """Firebase anonim kimliği: her DWChat'in değiştirilemez kimliği (uid).
+    Veritabanı her mesajın gerçekten bu kimlikten geldiğini kendisi kontrol eder,
+    bu yüzden kimse (curl ile bile) başkasının adına yazamaz / komut veremez."""
+
+    def __init__(self, ayar):
+        self.ayar = ayar
+        self.token = None
+        self.bitis = 0
+        self.kilit = threading.Lock()
+
+    @property
+    def uid(self):
+        return (self.ayar.get("kimlik") or {}).get("uid")
+
+    def hazirla(self):
+        """Geçerli giriş anahtarını (token) verir; gerekirse yeni kimlik açar / yeniler."""
+        with self.kilit:
+            k = self.ayar.get("kimlik")
+            if not k:
+                kod, t = http_istek("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + API_ANAHTARI,
+                                    b'{"returnSecureToken":true}')
+                if kod != 200:
+                    raise OSError(f"kimlik alınamadı ({kod})")
+                j = json.loads(t)
+                self.ayar["kimlik"] = {"uid": j["localId"], "rt": j["refreshToken"]}
+                # eski sistemden kalan sahip/yönetici kayıtları yeni kimliklerle uyuşmaz
+                self.ayar["sahipler"], self.ayar["yoneticiler"] = {}, {}
+                ayarlari_yaz(self.ayar)
+                self.token, self.bitis = j["idToken"], time.time() + int(j.get("expiresIn", 3600)) - 300
+            elif not self.token or time.time() > self.bitis:
+                govde = ("grant_type=refresh_token&refresh_token=" + urllib.parse.quote(k["rt"])).encode()
+                kod, t = http_istek("https://securetoken.googleapis.com/v1/token?key=" + API_ANAHTARI,
+                                    govde, tur="application/x-www-form-urlencoded")
+                if kod != 200:
+                    raise OSError(f"giriş yenilenemedi ({kod})")
+                j = json.loads(t)
+                self.token, self.bitis = j["id_token"], time.time() + int(j.get("expires_in", 3600)) - 300
+            return self.token
+
+
+def mesaj_cevir(anahtar, v):
+    """Veritabanındaki kaydı DWChat mesajına çevirir. Kimlik etiketi (c_) her zaman
+    veritabanının doğruladığı uid'den alınır; mesajın kendi yazdığı c_ etiketine güvenilmez."""
+    if not isinstance(v, dict) or "message" not in v:
+        return None
+    etiketler = [t for t in (v.get("tags") or []) if isinstance(t, str) and not t.startswith("c_")]
+    if v.get("uid"):
+        etiketler.append("c_" + v["uid"])
+    return {"id": anahtar, "time": (v.get("time") or 0) / 1000, "title": v.get("title"),
+            "message": v.get("message"), "tags": etiketler}
 
 
 def canli_akis(yol):
@@ -165,9 +227,6 @@ def ayarlari_oku():
     a.setdefault("sahipler", {})          # oda -> [sahip adı, sahip kimliği]
     a.setdefault("banlar", {})            # oda -> [banlı adlar]
     a.setdefault("yoneticiler", {})       # oda -> [[ad, kimlik], ...]
-    if not a.get("cid"):
-        import secrets
-        a["cid"] = secrets.token_hex(6)   # bu bilgisayarın DWChat kimliği
     return a
 
 
@@ -189,6 +248,7 @@ class DWChat:
         root.configure(bg=BG)
 
         self.ayar = ayarlari_oku()
+        self.kimlik = Kimlik(self.ayar)
         self.name = None
         self.oda_adi = None
         self.topic = None
@@ -219,7 +279,12 @@ class DWChat:
         self.oda_entry = self.giris_kutusu(self.login)
         if self.ayar["odalar"]:
             self.oda_entry.insert(0, self.ayar.get("son_oda") or self.ayar["odalar"][0])
-        self.oda_entry.pack(ipady=6, pady=(0, 18))
+        self.oda_entry.pack(ipady=6, pady=(0, 12))
+
+        tk.Label(self.login, text="Uygulama şifresi", bg=BG, fg=MUTED, font=FONT).pack(anchor="w")
+        self.sifre_entry = self.giris_kutusu(self.login)
+        self.sifre_entry.config(show="•")
+        self.sifre_entry.pack(ipady=6, pady=(0, 18))
 
         self.btn(self.login, "Odaya Gir", self.gir).pack(fill="x")
         self.btn(self.login, "+ Yeni Oda Oluştur", lambda: self.gir(olustur=True),
@@ -227,7 +292,7 @@ class DWChat:
         tk.Label(self.login, text="Oda oluştururken yukarıdaki kutuya odanın adını yaz",
                  bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(pady=(4, 0))
         self.root.bind("<Return>", lambda e: self.gir())
-        (self.oda_entry if self.ayar["ad"] else self.name_entry).focus()
+        (self.sifre_entry if self.ayar["ad"] else self.name_entry).focus()
 
     def giris_kutusu(self, parent):
         return tk.Entry(parent, font=FONT, width=34, bg=PANEL, fg=FG,
@@ -247,6 +312,15 @@ class DWChat:
         if not oda_kodu(oda):
             messagebox.showwarning("DWChat", "Bir oda adı yaz (harf veya rakam içermeli)."
                                    if not olustur else "Yeni odanın adını oda kutusuna yaz.")
+            return
+        if hashlib.sha256(self.sifre_entry.get().strip().encode()).hexdigest() != GIRIS_SIFRESI_OZETI:
+            messagebox.showerror("DWChat", "Şifre yanlış.")
+            self.sifre_entry.delete(0, "end")
+            return
+        try:
+            self.kimlik.hazirla()                  # DWChat kimliğini al (ilk açılışta oluşturulur)
+        except Exception as e:
+            messagebox.showerror("DWChat", f"Sunucuya bağlanılamadı: {e}\nİnternet bağlantını kontrol et.")
             return
         self.name = name
         self.ayar["ad"] = name
@@ -441,13 +515,13 @@ class DWChat:
 
     # ---------- Oda sahibi, at / banla ----------
     def cid_etiketi(self, cid=None):
-        return "c_" + (cid or self.ayar["cid"])
+        return "c_" + (cid or self.kimlik.uid)
 
     def ben_sahip_miyim(self):
-        return self.sahip == (self.name, self.ayar["cid"])
+        return self.sahip == (self.name, self.kimlik.uid)
 
     def ben_yonetici_miyim(self):
-        return (self.name, self.ayar["cid"]) in self.yoneticiler
+        return (self.name, self.kimlik.uid) in self.yoneticiler
 
     def yonetici_adlari(self):
         return {a for a, _ in self.yoneticiler}
@@ -457,7 +531,7 @@ class DWChat:
         if gen != self.gen or self.sahip_goruldu:
             return
         if self.sahip is None:
-            ad, cid, metin = self.name, self.ayar["cid"], f"👑 {self.name} odanın sahibi oldu"
+            ad, cid, metin = self.name, self.kimlik.uid, f"👑 {self.name} odanın sahibi oldu"
         else:
             ad, cid = self.sahip
             metin = f"👑 Oda sahibi: {ad}"
@@ -777,14 +851,16 @@ class DWChat:
 
     # ---------- İnternet ----------
     def yayinla(self, topic, mesaj, baslik, etiketler=None):
-        veri = {"time": {".sv": "timestamp"}, "message": mesaj}   # saat sunucudan alınır
-        if baslik:
-            veri["title"] = baslik
-        if etiketler:
-            veri["tags"] = etiketler
         gen = self.gen
         try:
-            kod, cevap = istek(f"/odalar/{topic}.json", json.dumps(veri, ensure_ascii=False).encode("utf-8"))
+            token = self.kimlik.hazirla()
+            veri = {"time": {".sv": "timestamp"}, "message": mesaj, "uid": self.kimlik.uid}
+            if baslik:
+                veri["title"] = baslik
+            if etiketler:
+                veri["tags"] = etiketler
+            kod, cevap = istek(f"/odalar/{topic}.json?auth={token}",
+                               json.dumps(veri, ensure_ascii=False).encode("utf-8"))
             if 200 <= kod < 300:
                 return True
             self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi (hata {kod})."})
@@ -798,11 +874,10 @@ class DWChat:
         hata_gosterildi = False
 
         def mesaj_ekle(anahtar, v):
-            if not isinstance(v, dict) or "message" not in v:
-                return
-            self.q.put({"_gen": gen, "id": anahtar, "time": (v.get("time") or 0) / 1000,
-                        "title": v.get("title"), "message": v.get("message"),
-                        "tags": v.get("tags") or []})
+            m = mesaj_cevir(anahtar, v)
+            if m:
+                m["_gen"] = gen
+                self.q.put(m)
 
         def olay(tur, veri):
             yol, icerik = veri.get("path", "/"), veri.get("data")
