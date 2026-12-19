@@ -35,7 +35,7 @@ from tkinter import simpledialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
-SURUM = 2                                                       # bu dosyanın sürümü
+SURUM = 3                                                       # bu dosyanın sürümü
 SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
 # Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
@@ -230,6 +230,9 @@ def ayarlari_oku():
     a.setdefault("sahipler", {})          # oda -> [sahip adı, sahip kimliği]
     a.setdefault("banlar", {})            # oda -> [banlı adlar]
     a.setdefault("yoneticiler", {})       # oda -> [[ad, kimlik], ...]
+    # eski sistemin kısa kimlikleri (Firebase kimliği 28 karakter) artık geçersiz
+    a["sahipler"] = {k: v for k, v in a["sahipler"].items() if v and len(v[1]) >= 20}
+    a["yoneticiler"] = {k: [y for y in v if len(y[1]) >= 20] for k, v in a["yoneticiler"].items()}
     return a
 
 
@@ -621,7 +624,8 @@ class DWChat:
     def sahip_mesaji(self, m, etiketler):
         cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
         ad = m.get("title")
-        if not ad or not cid:
+        # eski sistemden kalan (doğrulanmamış) sahiplik duyuruları geçersiz
+        if not ad or not cid or m.get("time", 0) < ESKI_MESAJ_SINIRI:
             return
         if self.sahip is None:
             self.sahip = (ad, cid)
@@ -634,6 +638,8 @@ class DWChat:
 
     def mod_mesaji(self, m, etiketler):
         """Oda sahibinden / yöneticiden gelen komutu uygular."""
+        if m.get("time", 0) < ESKI_MESAJ_SINIRI:
+            return False                                   # eski sistemin komutları geçersiz
         cid = next((t[2:] for t in etiketler if t.startswith("c_")), None)
         veren = (m.get("title"), cid)
         sahipten = bool(self.sahip) and veren == self.sahip

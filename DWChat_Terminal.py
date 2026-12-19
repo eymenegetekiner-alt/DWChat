@@ -40,7 +40,7 @@ import urllib.request
 
 # ------------------------------------------------------------------ ayarlar
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
-SURUM = 2                                                       # bu dosyanın sürümü
+SURUM = 3                                                       # bu dosyanın sürümü
 SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"
 GIRIS_SIFRESI_OZETI = "1be8c0f146e05ecac0004f32da7d28bd6a4519d9e42570387a7e70af87d4ec46"
@@ -140,6 +140,8 @@ def ayar_oku():
         a = {}
     for k, v in (("ad", ""), ("odalar", []), ("sahipler", {}), ("banlar", {}), ("yoneticiler", {})):
         a.setdefault(k, v)
+    a["sahipler"] = {k: v for k, v in a["sahipler"].items() if v and len(v[1]) >= 20}
+    a["yoneticiler"] = {k: [y for y in v if len(y[1]) >= 20] for k, v in a["yoneticiler"].items()}
     return a
 
 
@@ -389,7 +391,7 @@ class Terminal:
         ad, metin = v.get("title") or "Anonim", v.get("message", "")
 
         if SAHIP in et:
-            if v.get("title") and cid:
+            if v.get("title") and cid and zaman_s >= ESKI_MESAJ_SINIRI:
                 if self.sahip is None:
                     self.sahip = (ad, cid)
                     self.kaydet()
@@ -436,6 +438,8 @@ class Terminal:
             self.ekran.yaz(renk(f"  👉 {ad} SENİ DÜRTTÜ!  ", "sariarka", "kalin") + "\a")
 
     def mod_komutu(self, v, et, cid, zaman_s):
+        if zaman_s < ESKI_MESAJ_SINIRI:
+            return False
         veren = (v.get("title"), cid)
         sahipten = bool(self.sahip) and veren == self.sahip
         if not (sahipten or veren in self.yoneticiler):
