@@ -12,7 +12,7 @@
 ## Özellikler
 
 - 🌍 **İnternetten odalar:** Aynı oda adını yazan herkes, dünyanın neresinde olursa olsun aynı odaya girer.
-- 🕒 **7/24 açık:** Oda kimsenin bilgisayarına bağlı değildir. Sen çıksan da açık kalır.
+- 🕒 **7/24 açık:** Oda kimsenin bilgisayarına bağlı değildir. Sen çıksan da açık kalır, mesajlar kalıcıdır.
 - ➕ **Oda oluştur / katıl:** Yeni oda açınca bir kod alırsın, arkadaşların bu kodla katılır.
 - 👑 **Oda sahibi ve ⭐ yöneticiler:** Kurallara uymayanları **at** 👢, **banla** ⛔ ya da banını kaldır ✅.
 - 👉 **Dürtme:** Mesajda `@isim` yazınca o kişinin ekranında kocaman "SENİ DÜRTTÜ!" yazısı çıkar.
@@ -21,7 +21,7 @@
 
 ## Nasıl çalışır?
 
-Mesajlar ücretsiz [ntfy.sh](https://ntfy.sh) servisi üzerinden iletilir. Sunucu mesajları yaklaşık 12 saat saklar, DWChat ise gördüğün mesajları cihazına kaydeder.
+Mesajlar DWChat'in kendi ücretsiz **Firebase Realtime Database**'inde saklanır (Google, Belçika sunucusu). Mesajlar silinmez, günlük mesaj sınırı yoktur ve yeni mesajlar anında gelir. Kimse başkasının mesajını silemez.
 
 > ⚠️ Oda adını bilen herkes odayı okuyabilir. Tahmin edilmesi zor bir oda adı seç ve şifre gibi özel bilgileri yazma.
 

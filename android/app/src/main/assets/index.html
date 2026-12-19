@@ -120,9 +120,9 @@
 <script>
 "use strict";
 // ---------------------------------------------------------------- sabitler
-let SERVIS = "https://ntfy.sh";
-// Bazı internet sağlayıcıları ntfy.sh'nin https bağlantısını engelliyor: olmazsa http'ye geç
-const httpeGec = () => { if (SERVIS.startsWith("https")) { SERVIS = "http://ntfy.sh"; return true; } return false; };
+// DWChat'in Firebase veritabanı (herkes aynı yere bağlanır; günlük mesaj sınırı yok)
+const VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app";
+const SON_100 = '?orderBy=%22%24key%22&limitToLast=100';
 const SISTEM = "dwchat_sistem", SAHIP = "dwchat_sahip", MOD = "dwchat_mod";
 // Claude (yapay zeka) her odada görünür; sadece bu kimlikle gelen "Claude" gerçektir
 const CLAUDE = ["Claude", "claude7f3a"];
@@ -267,76 +267,43 @@ function gecmisKaydet(){
 }
 
 // ---------------------------------------------------------------- internet
-const bekleyenler = {}; let istekNo = 0;
-window.gonderSonuc = (id, kod) => { const f = bekleyenler[id]; delete bekleyenler[id]; if (f) f(kod); };
-function androidGonder(govde){
-  return new Promise(res => {
-    const id = "i" + (++istekNo);
-    bekleyenler[id] = res;
-    setTimeout(() => window.gonderSonuc(id, 0), 45000);   // cevap gelmezse
-    Android.gonder(govde, id);
-  });
-}
-
 async function yayinla(t, mesaj, baslik, etiketler){
-  const veri = {topic: t, message: mesaj};
+  const veri = {time: {".sv": "timestamp"}, message: mesaj};   // saat sunucudan alınır
   if (baslik) veri.title = baslik;
   if (etiketler) veri.tags = etiketler;
   const g = gen;
-  if (window.Android && Android.gonder) {             // Android uygulamasında: telefonun kendisi gönderir
-    const kod = await androidGonder(JSON.stringify(veri));
-    if (kod === 429) hata("Mesaj sınırı doldu! ntfy.sh her internet bağlantısına günde 250 mesaj ve 5 dakikada 60 istek veriyor. Biraz bekle (günlük sınır 24 saatte sıfırlanır).", g);
-    else if (kod === 0) hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g);
-    else if (kod >= 300) hata(`Mesaj gönderilemedi (hata ${kod}).`, g);
-    return kod > 0 && kod < 300;
-  }
-  for (let deneme = 0; deneme < 2; deneme++) {
-    try {
-      const r = await fetch(SERVIS + "/", {method: "POST", body: JSON.stringify(veri)});
-      if (r.status === 429) hata("Mesaj sınırı doldu! ntfy.sh her internet bağlantısına günde 250 mesaj ve 5 dakikada 60 istek veriyor. Biraz bekle (günlük sınır 24 saatte sıfırlanır).", g);
-      else if (!r.ok) hata(`Mesaj gönderilemedi (hata ${r.status}).`, g);
-      return r.ok;
-    } catch(e) {
-      if (deneme === 0 && httpeGec()) continue;
-      hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g); return false;
-    }
-  }
+  try {
+    const r = await fetch(`${VERITABANI}/odalar/${t}.json`, {method: "POST", body: JSON.stringify(veri)});
+    if (!r.ok) hata(`Mesaj gönderilemedi (hata ${r.status}).`, g);
+    return r.ok;
+  } catch(e) { hata("Mesaj gönderilemedi. İnternet bağlantını kontrol et.", g); return false; }
 }
 
 function dinle(g, t){
-  // Canlı bağlantı her zaman https ile kurulur (http'de bazı internet sağlayıcıları
-  // canlı yayını tamponlayıp mesajları saatlerce geciktiriyor).
-  // Canlı bağlantı kurulamazsa 8 saniyede bir yoklanır.
-  let son = "all", hataVar = false;
-  const isle = m => { if (m && m.event === "message") { son = m.id; mesajGoster(m); } };
-  const geriGeldi = () => { if (hataVar) { sistem("Bağlantı geri geldi."); hataVar = false; } };
-  const yokla = async () => {
+  let hataVar = false;
+  const ekle = (k, v) => {
+    if (!v || typeof v !== "object" || !("message" in v)) return;
+    mesajGoster({id: k, time: (v.time || 0) / 1000, title: v.title, message: v.message, tags: v.tags || []});
+  };
+  const olay = e => {
     if (g !== gen) return;
-    for (const kok of ["https://ntfy.sh", "http://ntfy.sh"]) {
-      try {
-        const r = await fetch(`${kok}/${t}/json?poll=1&since=${son}`);
-        if (!r.ok) continue;
-        (await r.text()).split("\n").forEach(l => { try { isle(JSON.parse(l)); } catch(e){} });
-        geriGeldi(); return;
-      } catch(e) {}
-    }
-    if (!hataVar) { hata("Odaya bağlanılamıyor, tekrar deneniyor...", g); hataVar = true; }
+    let d; try { d = JSON.parse(e.data); } catch(x){ return; }
+    if (!d) return;
+    if (d.path === "/") { if (d.data && typeof d.data === "object") Object.keys(d.data).sort().forEach(k => ekle(k, d.data[k])); }
+    else { const p = d.path.replace(/^\/+|\/+$/g, "").split("/"); if (p.length === 1) ekle(p[0], d.data); }
+    if (hataVar) { sistem("Bağlantı geri geldi."); hataVar = false; }
   };
   const baglan = () => {
     if (g !== gen) return;
-    const es = new EventSource(`https://ntfy.sh/${t}/sse?since=${son}`);
+    const es = new EventSource(`${VERITABANI}/odalar/${t}.json${SON_100}`);
     kaynak = es;
-    es.onopen = geriGeldi;
-    es.onmessage = e => {
-      if (g !== gen) return es.close();
-      let m; try { m = JSON.parse(e.data); } catch(x){ return; }
-      isle(m);
-    };
-    es.onerror = async () => {
+    es.addEventListener("put", olay);
+    es.addEventListener("patch", olay);
+    es.onerror = () => {
       es.close();
       if (g !== gen) return;
-      await yokla();                      // kaçırılan mesajları al
-      setTimeout(baglan, 8000);
+      if (!hataVar) { hata("Odaya bağlanılamıyor, tekrar deneniyor...", g); hataVar = true; }
+      setTimeout(baglan, 5000);
     };
   };
   baglan();

@@ -8,8 +8,8 @@ Nasıl çalışır:
     herkes aynı odaya girer.
   - Oda kimseye bağlı değildir: sen kapatsan da, bilgisayarın kapalı olsa da
     oda açık kalır, başkaları yazışmaya devam edebilir.
-  - Mesajlar ücretsiz ntfy.sh servisi üzerinden iletilir. Sunucu son ~12 saati
-    saklar; DWChat ayrıca gördüğün mesajları bilgisayarına kaydeder.
+  - Mesajlar DWChat'in kendi ücretsiz Firebase veritabanında saklanır
+    (Google, Belçika). Mesajlar silinmez, günlük mesaj sınırı yoktur.
 
 DİKKAT: Oda adını bilen herkes odayı okuyabilir. Kolay tahmin edilmeyen
 bir ad seç ve şifre gibi özel bilgiler yazma.
@@ -27,9 +27,11 @@ import datetime
 import urllib.request
 import urllib.error
 import ssl
+import subprocess
 from tkinter import simpledialog
 
-SERVIS = "https://ntfy.sh"
+# DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
+VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
 KLASOR = os.path.dirname(os.path.abspath(__file__))
 KAYIT_KLASORU = os.path.join(KLASOR, "DWChat_gecmis")
 SISTEM_ETIKETI = "dwchat_sistem"
@@ -40,34 +42,64 @@ CLAUDE = ("Claude", "claude7f3a")
 
 
 # Windows'taki Python bazen sitenin güvenlik sertifikasını tanımaz.
-# Önce certifi (varsa) ile https denenir, olmazsa düz http'ye geçilir.
+# Önce certifi (varsa) ile denenir, olmazsa Windows'un kendi curl.exe'si kullanılır.
 try:
     import certifi
     SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 except ImportError:
     SSL_CTX = ssl.create_default_context()
 
-_baglanti = {"adres": SERVIS}
+CURL = "curl.exe" if os.name == "nt" else "curl"
+PENCERESIZ = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+SORGU_SON_100 = "?orderBy=%22%24key%22&limitToLast=100"     # odanın son 100 mesajı
 
 
-def internet_ac(yol, veri=None, timeout=15, sadece_https=False):
-    """ntfy.sh'ye istek gönderir. Önce https denenir, olmazsa SADECE bu istek için http.
-    (Kalıcı olarak http'ye geçilmez: bazı internet sağlayıcıları http'de canlı yayını
-    tamponlayıp mesajları saatlerce geciktiriyor.)"""
-    adresler = ["https://ntfy.sh"] if sadece_https else ["https://ntfy.sh", "http://ntfy.sh"]
-    for i, kok in enumerate(adresler):
-        istek = urllib.request.Request(kok + yol, data=veri, method="POST" if veri else "GET",
-                                       headers={"User-Agent": "DWChat/1.0",
-                                                "Content-Type": "application/json"})
-        try:
-            if kok.startswith("https"):
-                return urllib.request.urlopen(istek, timeout=timeout, context=SSL_CTX)
-            return urllib.request.urlopen(istek, timeout=timeout)
-        except urllib.error.HTTPError:
-            raise
-        except (urllib.error.URLError, ssl.SSLError, OSError):
-            if i == len(adresler) - 1:
-                raise
+def istek(yol, veri=None, timeout=15):
+    """Veritabanına istek gönderir. Dönüş: (durum_kodu, cevap_metni)."""
+    url = VERITABANI + yol
+    try:
+        r = urllib.request.Request(url, data=veri, method="POST" if veri is not None else "GET",
+                                   headers={"User-Agent": "DWChat/2.0", "Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=timeout, context=SSL_CTX) as cevap:
+            return cevap.status, cevap.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, ssl.SSLError, OSError):
+        pass
+    # Python bağlanamadıysa (ör. sertifika sorunu) Windows'un curl'ü ile dene
+    komut = [CURL, "-s", "-m", str(timeout), "-w", "\n%{http_code}"]
+    if veri is not None:
+        komut += ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]
+    komut.append(url)
+    p = subprocess.run(komut, input=veri, capture_output=True, timeout=timeout + 5, creationflags=PENCERESIZ)
+    govde, _, kod = p.stdout.decode("utf-8", "replace").rpartition("\n")
+    return int(kod or 0), govde
+
+
+def canli_akis(yol):
+    """Veritabanındaki bir yeri canlı dinler; gelen satırları beklemeden verir."""
+    url = VERITABANI + yol
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers={
+            "Accept": "text/event-stream", "User-Agent": "DWChat/2.0"}), timeout=90, context=SSL_CTX)
+    except urllib.error.HTTPError:
+        raise
+    except (urllib.error.URLError, ssl.SSLError, OSError):
+        r = None
+    if r is not None:
+        with r:
+            for satir in satirlar(r):
+                yield satir.decode("utf-8", "replace").rstrip("\r")
+        return
+    # Python bağlanamadıysa curl ile dinle (90 sn hiç veri gelmezse bağlantı yenilenir)
+    p = subprocess.Popen([CURL, "-sN", "--speed-time", "90", "--speed-limit", "1",
+                          "-H", "Accept: text/event-stream", url],
+                         stdout=subprocess.PIPE, creationflags=PENCERESIZ)
+    try:
+        for satir in p.stdout:
+            yield satir.decode("utf-8", "replace").rstrip("\r\n")
+    finally:
+        p.kill()
 
 
 def satirlar(r):
@@ -660,7 +692,7 @@ class DWChat:
             self.users_box.insert("end", isaret + u + (" (sen)" if u == self.name else ""))
 
     def mesaj_goster(self, m):
-        """m: ntfy'dan gelen mesaj sözlüğü"""
+        """m: veritabanından gelen mesaj sözlüğü"""
         if m.get("id") in self.gorulen_idler:
             return
         if m.get("time", 0) <= self.ayar["temizlendi"].get(self.topic, 0):
@@ -740,71 +772,71 @@ class DWChat:
 
     # ---------- İnternet ----------
     def yayinla(self, topic, mesaj, baslik, etiketler=None):
-        veri = {"topic": topic, "message": mesaj}
+        veri = {"time": {".sv": "timestamp"}, "message": mesaj}   # saat sunucudan alınır
         if baslik:
             veri["title"] = baslik
         if etiketler:
             veri["tags"] = etiketler
         gen = self.gen
         try:
-            internet_ac("/", json.dumps(veri, ensure_ascii=False).encode("utf-8")).read()
-            return True
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                self.q.put({"_gen": gen, "_hata": "Mesaj sınırı doldu! ntfy.sh her internet bağlantısına günde 250 mesaj ve 5 dakikada 60 istek veriyor. Biraz bekle (günlük sınır 24 saatte sıfırlanır)."})
-            else:
-                self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi (hata {e.code})."})
+            kod, cevap = istek(f"/odalar/{topic}.json", json.dumps(veri, ensure_ascii=False).encode("utf-8"))
+            if 200 <= kod < 300:
+                return True
+            self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi (hata {kod})."})
         except Exception as e:
             self.q.put({"_gen": gen, "_hata": f"Mesaj gönderilemedi: {e}"})
         return False
 
     def dinle(self, gen, topic):
-        """Odayı sürekli dinler; bağlantı koparsa kaldığı yerden yeniden bağlanır.
+        """Odayı canlı dinler; bağlantı koparsa yeniden bağlanır (kaçan mesajlar da gelir).
         Oda değişince (gen değişince) kendiliğinden durur."""
-        son = "all"
         hata_gosterildi = False
 
-        def isle(satir):
-            nonlocal son
-            try:
-                m = json.loads(satir.decode("utf-8"))
-            except ValueError:
+        def mesaj_ekle(anahtar, v):
+            if not isinstance(v, dict) or "message" not in v:
                 return
-            if m.get("event") == "message":
-                son = m["id"]
-                m["_gen"] = gen
-                self.q.put(m)
+            self.q.put({"_gen": gen, "id": anahtar, "time": (v.get("time") or 0) / 1000,
+                        "title": v.get("title"), "message": v.get("message"),
+                        "tags": v.get("tags") or []})
+
+        def olay(tur, veri):
+            yol, icerik = veri.get("path", "/"), veri.get("data")
+            if yol == "/":
+                if isinstance(icerik, dict):          # ilk açılış ya da toplu güncelleme
+                    for k in sorted(icerik):
+                        mesaj_ekle(k, icerik[k])
+            else:
+                parcalar = yol.strip("/").split("/")
+                if len(parcalar) == 1:                # yeni tek mesaj
+                    mesaj_ekle(parcalar[0], icerik)
 
         while self.calisiyor and self.gen == gen:
-            # 1) Canlı bağlantı (sadece https: mesajlar anında gelir)
             try:
-                with internet_ac(f"/{topic}/json?since={son}", timeout=90, sadece_https=True) as r:
+                tur = None
+                for satir in canli_akis(f"/odalar/{topic}.json{SORGU_SON_100}"):
+                    if not self.calisiyor or self.gen != gen:
+                        return
                     if hata_gosterildi:
                         self.q.put({"_gen": gen, "_bilgi": "Bağlantı geri geldi."})
                         hata_gosterildi = False
-                    for satir in satirlar(r):
-                        if not self.calisiyor or self.gen != gen:
-                            return
-                        isle(satir)
+                    if satir.startswith("event:"):
+                        tur = satir[6:].strip()
+                    elif satir.startswith("data:") and tur in ("put", "patch"):
+                        try:
+                            olay(tur, json.loads(satir[5:].strip()))
+                        except ValueError:
+                            pass
+                    elif satir.startswith("data:") and tur in ("cancel", "auth_revoked"):
+                        raise OSError("erişim reddedildi")
+                time.sleep(1)                         # sunucu bağlantıyı kapattı: sessizce yeniden bağlan
                 continue
-            except Exception:
-                if self.gen != gen:
-                    return
-            # 2) Canlı bağlantı kurulamadıysa: 8 sn'de bir yokla (https ya da http)
-            try:
-                with internet_ac(f"/{topic}/json?poll=1&since={son}", timeout=20) as r:
-                    for satir in r.read().split(b"\n"):
-                        isle(satir)
-                if hata_gosterildi:
-                    self.q.put({"_gen": gen, "_bilgi": "Bağlantı geri geldi."})
-                    hata_gosterildi = False
             except Exception as e:
                 if self.gen != gen:
                     return
                 if not hata_gosterildi:
                     self.q.put({"_gen": gen, "_hata": f"Odaya bağlanılamıyor ({e}), tekrar deneniyor..."})
                     hata_gosterildi = True
-            time.sleep(8)
+                time.sleep(5)
 
     def send_msg(self):
         if str(self.entry.cget("state")) == "disabled":
