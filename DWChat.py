@@ -32,10 +32,11 @@ import sys
 import hashlib
 import urllib.parse
 from tkinter import simpledialog
+from tkinter import filedialog
 
 # DWChat'in Firebase veritabanı (herkes aynı yere bağlanır)
 VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app"
-SURUM = 4                                                       # bu dosyanın sürümü
+SURUM = 5                                                       # bu dosyanın sürümü
 SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json"
 API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU"      # Firebase proje anahtarı (gizli değildir)
 # Uygulamaya giriş şifresinin özeti (şifrenin kendisi kodda yazmaz)
@@ -88,6 +89,45 @@ def http_istek(url, veri=None, tur="application/json", timeout=15):
     p = subprocess.run(komut, input=veri, capture_output=True, timeout=timeout + 5, creationflags=PENCERESIZ)
     govde, _, kod = p.stdout.decode("utf-8", "replace").rpartition("\n")
     return int(kod or 0), govde
+
+
+# ---------- Dosya eki (ücretsiz catbox.moe'ye yüklenir, karta/Firebase'e gerek yok) ----------
+DOSYA_ISARET = "\x01DWDOSYA\x01"          # dosya mesajı: DOSYA_ISARET + <ad> + "\x01" + <url>
+CATBOX = "https://catbox.moe/user/api.php"
+
+
+def dosya_yukle(yol):
+    """Dosyayı catbox.moe'ye yükler; başarılıysa herkese açık indirme adresini verir."""
+    ad = os.path.basename(yol)
+    # Önce Python ile çok parçalı (multipart) gönder
+    try:
+        with open(yol, "rb") as f:
+            icerik = f.read()
+        sinir = "----DWChat" + os.urandom(16).hex()
+        bas = ("--" + sinir + "\r\nContent-Disposition: form-data; name=\"reqtype\"\r\n\r\n"
+               "fileupload\r\n--" + sinir + "\r\nContent-Disposition: form-data; "
+               "name=\"fileToUpload\"; filename=\"" + ad + "\"\r\n"
+               "Content-Type: application/octet-stream\r\n\r\n").encode("utf-8")
+        son = ("\r\n--" + sinir + "--\r\n").encode("utf-8")
+        govde = bas + icerik + son
+        r = urllib.request.Request(CATBOX, data=govde, method="POST",
+                                   headers={"User-Agent": "DWChat/2.0",
+                                            "Content-Type": "multipart/form-data; boundary=" + sinir})
+        with urllib.request.urlopen(r, timeout=180, context=SSL_CTX) as cevap:
+            url = cevap.read().decode("utf-8", "replace").strip()
+        if url.startswith("http"):
+            return url
+        raise OSError(url or "yükleme başarısız")
+    except (urllib.error.URLError, ssl.SSLError, OSError):
+        pass
+    # Python bağlanamadıysa Windows'un curl'ü ile dene
+    p = subprocess.run([CURL, "-s", "-F", "reqtype=fileupload",
+                        "-F", "fileToUpload=@" + yol, CATBOX],
+                       capture_output=True, timeout=240, creationflags=PENCERESIZ)
+    url = p.stdout.decode("utf-8", "replace").strip()
+    if url.startswith("http"):
+        return url
+    raise OSError(url or "yükleme başarısız")
 
 
 class Kimlik:
@@ -379,6 +419,10 @@ class DWChat:
                                    font=("Segoe UI Emoji", 14), bg=PANEL, fg=FG,
                                    activebackground=BG, relief="flat", cursor="hand2")
         self.emoji_btn.pack(side="right", padx=(0, 6))
+        self.dosya_btn = tk.Button(bottom, text="📎", command=self.dosya_ac,
+                                   font=("Segoe UI Emoji", 14), bg=PANEL, fg=FG,
+                                   activebackground=BG, relief="flat", cursor="hand2")
+        self.dosya_btn.pack(side="right", padx=(0, 6))
 
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True)
@@ -434,6 +478,8 @@ class DWChat:
         self.text.tag_config("etiket", foreground="#ffcc00", font=("Segoe UI", 11, "bold"))
         self.text.tag_config("etiket_ben", foreground="#1e1f26", background="#ffcc00",
                              font=("Segoe UI", 11, "bold"))
+        self.text.tag_config("dosya", foreground="#6fb3ff", font=("Segoe UI", 11, "underline"))
+        self.dosya_sayac = 0
         self.durt_yazisi = None
 
     # ---------- Sunucular (odalar) ----------
@@ -846,16 +892,24 @@ class DWChat:
             elif claude_mu:
                 parcalar.append(("🤖 ", None))
             parcalar += [(ad, tag), (": ", None)]
-            for p in re.split(r"(@[^\s@]+)", metin):         # @etiketleri renklendir
-                if p.startswith("@") and len(p) > 1:
-                    parcalar.append((p, "etiket_ben" if p[1:].lower() == self.name.lower() else "etiket"))
-                elif p:
-                    parcalar.append((p, None))
-            self.add_line(parcalar)
-            self.kisi_ekle(ad)
-            if (ad != self.name and m.get("time", 0) > self.giris_zamani
-                    and re.search(r"@" + re.escape(self.name) + r"(?![^\s@])", metin, re.IGNORECASE)):
-                self.durtuldum(ad)
+            if metin.startswith(DOSYA_ISARET):               # dosya eki mesajı
+                try:
+                    dad, durl = metin[len(DOSYA_ISARET):].split("\x01", 1)
+                except ValueError:
+                    dad, durl = "dosya", ""
+                self.dosya_satiri(parcalar, dad, durl)
+                self.kisi_ekle(ad)
+            else:
+                for p in re.split(r"(@[^\s@]+)", metin):     # @etiketleri renklendir
+                    if p.startswith("@") and len(p) > 1:
+                        parcalar.append((p, "etiket_ben" if p[1:].lower() == self.name.lower() else "etiket"))
+                    elif p:
+                        parcalar.append((p, None))
+                self.add_line(parcalar)
+                self.kisi_ekle(ad)
+                if (ad != self.name and m.get("time", 0) > self.giris_zamani
+                        and re.search(r"@" + re.escape(self.name) + r"(?![^\s@])", metin, re.IGNORECASE)):
+                    self.durtuldum(ad)
 
         self.gecmis.append({k: m.get(k) for k in ("id", "time", "title", "message", "tags")})
         self.yerel_gecmisi_kaydet()
@@ -959,6 +1013,79 @@ class DWChat:
         self.entry.delete(0, "end")
         threading.Thread(target=self.yayinla, args=(self.topic, text, self.name, [self.cid_etiketi()]),
                          daemon=True).start()
+
+    def dosya_satiri(self, onek, ad, url):
+        """Önek parçalarını yazar, sonuna tıklanınca Downloads'a inen dosya bağlantısı ekler."""
+        self.dosya_sayac += 1
+        etiket = "dosya_%d" % self.dosya_sayac
+        self.text.config(state="normal")
+        for txt, tag in onek:
+            self.text.insert("end", txt, tag)
+        self.text.insert("end", "📎 " + ad + "  (indir)", ("dosya", etiket))
+        self.text.insert("end", "\n")
+        if url:
+            self.text.tag_bind(etiket, "<Button-1>", lambda e, u=url, a=ad: self.dosya_indir(u, a))
+            self.text.tag_bind(etiket, "<Enter>", lambda e: self.text.config(cursor="hand2"))
+            self.text.tag_bind(etiket, "<Leave>", lambda e: self.text.config(cursor="arrow"))
+        self.text.config(state="disabled")
+        self.text.see("end")
+
+    def dosya_ac(self):
+        """Dosya seçtirir, catbox'a yükler, sonra odaya dosya mesajı atar."""
+        if str(self.entry.cget("state")) == "disabled":
+            return
+        yol = filedialog.askopenfilename(title="Gönderilecek dosya")
+        if not yol:
+            return
+        ad = os.path.basename(yol)
+        self.add_line([(f"• {ad} yükleniyor...", "system")])
+        gen = self.gen
+
+        def isle():
+            try:
+                url = dosya_yukle(yol)
+            except Exception as e:
+                self.q.put({"_gen": gen, "_hata": f"Dosya yüklenemedi: {e}"})
+                return
+            mesaj = DOSYA_ISARET + ad + "\x01" + url
+            self.yayinla(self.topic, mesaj, self.name, [self.cid_etiketi()])
+
+        threading.Thread(target=isle, daemon=True).start()
+
+    def dosya_indir(self, url, ad):
+        """Dosyayı Downloads klasörüne indirir."""
+        self.add_line([(f"• {ad} indiriliyor...", "system")])
+        gen = self.gen
+
+        def isle():
+            try:
+                klasor = os.path.join(os.path.expanduser("~"), "Downloads")
+                os.makedirs(klasor, exist_ok=True)
+                hedef = os.path.join(klasor, ad)
+                taban, uzanti = os.path.splitext(hedef)
+                i = 1
+                while os.path.exists(hedef):
+                    hedef = f"{taban} ({i}){uzanti}"
+                    i += 1
+                try:
+                    with urllib.request.urlopen(
+                            urllib.request.Request(url, headers={"User-Agent": "DWChat/2.0"}),
+                            timeout=180, context=SSL_CTX) as c, open(hedef, "wb") as f:
+                        while True:
+                            parca = c.read(65536)
+                            if not parca:
+                                break
+                            f.write(parca)
+                except (urllib.error.URLError, ssl.SSLError, OSError):
+                    subprocess.run([CURL, "-s", "-L", "-o", hedef, url],
+                                   timeout=240, creationflags=PENCERESIZ)
+                if not os.path.exists(hedef) or os.path.getsize(hedef) == 0:
+                    raise OSError("dosya inmedi")
+                self.q.put({"_gen": gen, "_bilgi": f"📥 {os.path.basename(hedef)} indirildi (Downloads)."})
+            except Exception as e:
+                self.q.put({"_gen": gen, "_hata": f"İndirilemedi: {e}"})
+
+        threading.Thread(target=isle, daemon=True).start()
 
     def poll(self):
         try:
