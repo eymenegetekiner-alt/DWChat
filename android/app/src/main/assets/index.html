@@ -122,7 +122,7 @@
 // ---------------------------------------------------------------- sabitler
 // DWChat'in Firebase veritabanı (herkes aynı yere bağlanır; günlük mesaj sınırı yok)
 const VERITABANI = "https://dwchat-c6ee4-default-rtdb.europe-west1.firebasedatabase.app";
-const SURUM = 3;                                              // bu uygulamanın sürümü
+const SURUM = 4;                                              // bu uygulamanın sürümü
 const SURUM_ADRESI = "https://raw.githubusercontent.com/eymenegetekiner-alt/DWChat/main/surum.json";
 const SON_100 = '?orderBy=%22%24key%22&limitToLast=100';
 const API_ANAHTARI = "AIzaSyBy0z9EYh7wIe2sfgbp6_U7p7BUDeDy0lU";     // Firebase proje anahtarı (gizli değildir)
@@ -410,9 +410,8 @@ function mesajGoster(m){
     const cidT = et.find(t => t.startsWith("c_")); const cid = cidT ? cidT.slice(2) : null;
     const gercek = Object.fromEntries(yoneticiler); if (sahip) gercek[sahip[0]] = sahip[1];
     gercek[CLAUDE[0]] = CLAUDE[1];
-    // korunan adı başka kimlikle / dışarıdan kullanan = sahte (kimlik etiketinden önceki eski mesajlar hariç)
-    const eski = !cid && (m.time || 0) < 1797672800;
-    const sahte = (ad in gercek) && gercek[ad] !== cid && !eski;
+    // SAHTE uyarısı kaldırıldı (komut güvenliği yine kimlikle korunuyor)
+    const sahte = false;
     const claudeMu = ad === CLAUDE[0] && cid === CLAUDE[1];
     if (cid && !sahte) kisiCid[ad] = cid;
     const sinif = (ad === ben && !sahte) ? "me" : "other";
